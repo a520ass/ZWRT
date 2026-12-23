@@ -8,6 +8,12 @@ case "$(board_name)" in
 zte,zxhn-z500)
 	ucidef_set_interfaces_lan_wan "lan1 lan2" "wan"
 	;;
+zte,zxhn-gm630)
+	ucidef_set_interfaces_lan_wan "lan1 lan2 lan3" "wan"
+	;;
+zte,f673av9a)
+	ucidef_set_interfaces_lan_wan "lan1 lan2 lan3" "wan"
+	;;
 esac
 
 board_config_flush

@@ -58,8 +58,8 @@ index 000000000..062654454
 +	u32 cmd, val;
 +	int ret;
 +
-+	/* Only WAN/LAN1 addresses; generic Clause22 configuration writes only. */
-+	if ((addr != 10 && addr != 11 && addr != 13) || regnum < 0 || regnum > 31 ||
++	/* PHY addresses come from DT (Z500: a/b/d, GM630 & F673AV9A: a..d). */
++	if (regnum < 0 || regnum > 31 ||
 +	    (op == ZX_MDIO_CMD_WR && regnum != 0 && regnum != 4 && regnum != 9))
 +		return -EOPNOTSUPP;
 +

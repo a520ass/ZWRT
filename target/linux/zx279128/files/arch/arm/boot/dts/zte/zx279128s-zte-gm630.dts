@@ -1,0 +1,390 @@
+// SPDX-License-Identifier: GPL-2.0-only OR BSD-2-Clause
+/*
+ * ZTE ZXHN GM630 — ZX279128S（双 A9），512 MiB DDR3 @0x40000000，
+ * 256 MiB 并行 NAND（Denali，非 SPI-NAND），4x 内置 GbE PHY，
+ * MT7603EN(2.4G) + MT7613AEN(5G) 各挂一条 PCIe。
+ *
+ * 事实来源：work/gm630dump 的原厂 DTB / 串口日志 + a520ass/openwrt
+ * sanechips 分支的 zx279128s-zte-gm630.dts（已上板验证）。
+ *
+ * 本文件是 ZWRT 风格：只 include SoC 的 zx279128s.dtsi，板级只覆盖
+ * memory / leds / keys / flash / ethernet-ports / pcie / usb。
+ */
+
+/dts-v1/;
+
+#include <dt-bindings/gpio/gpio.h>
+#include <dt-bindings/input/input.h>
+#include <dt-bindings/leds/common.h>
+
+#include "zx279128s.dtsi"
+
+/ {
+	model = "ZTE ZXHN GM630";
+	compatible = "zte,zxhn-gm630", "zte,zx279128s";
+
+	aliases {
+		serial0 = &uart0;
+		led-boot = &led_wps;
+		led-failsafe = &led_los;
+		led-running = &led_pon;
+		led-upgrade = &led_wps;
+	};
+
+	chosen {
+		stdout-path = "serial0:115200n8";
+		/* rootfs 在 ubi_data 上的 "rootfs" UBI 卷里；kernel 在 kernel1 裸槽。 */
+		bootargs = "console=ttyAMA0,115200n8 ubi.mtd=ubi_data ubi.block=0,rootfs root=/dev/ubiblock0_0 rootfstype=squashfs ro";
+	};
+
+	memory@40000000 {
+		device_type = "memory";
+		reg = <0x40000000 0x20000000>;	/* 512 MiB */
+	};
+
+	leds {
+		compatible = "gpio-leds";
+
+		led_lan1: led-lan1 {
+			label = "gm630:green:lan1";
+			color = <LED_COLOR_ID_GREEN>;
+			function = LED_FUNCTION_LAN;
+			gpios = <&gpio3 8 GPIO_ACTIVE_LOW>;
+		};
+
+		led_lan2: led-lan2 {
+			label = "gm630:green:lan2";
+			color = <LED_COLOR_ID_GREEN>;
+			function = LED_FUNCTION_LAN;
+			gpios = <&gpio3 9 GPIO_ACTIVE_LOW>;
+		};
+
+		led_lan3: led-lan3 {
+			label = "gm630:green:lan3";
+			color = <LED_COLOR_ID_GREEN>;
+			function = LED_FUNCTION_LAN;
+			gpios = <&gpio3 10 GPIO_ACTIVE_LOW>;
+		};
+
+		led_lan4: led-lan4 {
+			label = "gm630:green:lan4";
+			color = <LED_COLOR_ID_GREEN>;
+			function = LED_FUNCTION_LAN;
+			gpios = <&gpio3 11 GPIO_ACTIVE_LOW>;
+		};
+
+		led_pon: led-pon {
+			label = "gm630:green:pon";
+			color = <LED_COLOR_ID_GREEN>;
+			function = LED_FUNCTION_WAN;
+			gpios = <&gpio2 8 GPIO_ACTIVE_LOW>;
+		};
+
+		led_los: led-los {
+			label = "gm630:red:los";
+			color = <LED_COLOR_ID_RED>;
+			function = LED_FUNCTION_FAULT;
+			gpios = <&gpio2 9 GPIO_ACTIVE_LOW>;
+		};
+
+		led_wps: led-wps {
+			label = "gm630:green:wps";
+			color = <LED_COLOR_ID_GREEN>;
+			function = LED_FUNCTION_WPS;
+			gpios = <&gpio3 7 GPIO_ACTIVE_LOW>;
+		};
+	};
+
+	/*
+	 * 按键必须用 polled：ZX279128S 的 ZTE GPIO 控制器走 IRQ 模式按下键会
+	 * 触发 RCU lockup（已在 GM630 上实测）。
+	 * 原厂扁平编号 = bank*16 + line：61=WLAN、62=RESET、0=WPS；
+	 * 实测默认 1、按下 0，故 ACTIVE_LOW。
+	 */
+	keys {
+		compatible = "gpio-keys-polled";
+		poll-interval = <50>;
+
+		key-reset {
+			label = "reset";
+			gpios = <&gpio3 14 GPIO_ACTIVE_LOW>;	/* flat 62 */
+			linux,code = <KEY_RESTART>;
+			debounce-interval = <60>;
+		};
+
+		key-wlan {
+			label = "wlan";
+			gpios = <&gpio3 13 GPIO_ACTIVE_LOW>;	/* flat 61 */
+			linux,code = <KEY_RFKILL>;
+			debounce-interval = <60>;
+		};
+
+		key-wps {
+			label = "wps";
+			gpios = <&gpio0 0 GPIO_ACTIVE_LOW>;	/* flat 0 */
+			linux,code = <KEY_WPS_BUTTON>;
+			debounce-interval = <60>;
+		};
+	};
+
+	/* Denali DT glue 需要三个时钟；这颗 SoC 的 NAND 控制器常开、没有
+	 * clock provider，所以在这里给固定时钟（原厂 BSP 值）。 */
+	nand_wclk: nand-wclk {
+		compatible = "fixed-clock";
+		#clock-cells = <0>;
+		clock-frequency = <25000000>;
+		clock-output-names = "nand_wclk";
+	};
+
+	nand_xclk: nand-xclk {
+		compatible = "fixed-clock";
+		#clock-cells = <0>;
+		clock-frequency = <100000000>;
+		clock-output-names = "nand_xclk";
+	};
+
+	nand_ecc_clk: nand-ecc-clk {
+		compatible = "fixed-clock";
+		#clock-cells = <0>;
+		clock-frequency = <100000000>;
+		clock-output-names = "nand_ecc_clk";
+	};
+};
+
+/*
+ * 并行 NAND（Denali）。注意与 SoC dtsi 里那个 disabled 的 nand0 模板相比，
+ * reg 顺序是 denali_reg 在前、nand_data 在后，且要带两路中断和三个时钟；
+ * 前三个分区里 kernel1(0x2200000) 是 OpenWrt 的固件槽，ubi_data(0x9c00000)
+ * 放 squashfs rootfs + rootfs_data。
+ */
+&nand0 {
+	compatible = "zxic,zx-denali-nand", "denali,denali-nand-dt";
+	reg = <0x00d00000 0x00080000>,	/* denali_reg */
+	      <0x00d80000 0x07c00000>;	/* nand_data */
+	reg-names = "denali_reg", "nand_data";
+	interrupts = <GIC_SPI 20 IRQ_TYPE_LEVEL_HIGH>,
+		     <GIC_SPI 33 IRQ_TYPE_LEVEL_HIGH>;
+	clocks = <&nand_wclk>, <&nand_xclk>, <&nand_ecc_clk>;
+	clock-names = "nand", "nand_x", "ecc";
+	bbt-use-ram;
+	#address-cells = <1>;
+	#size-cells = <1>;
+	status = "okay";
+
+	nand@0 {
+		reg = <0>;	/* bank 0 */
+		#address-cells = <1>;
+		#size-cells = <1>;
+
+		partitions {
+			compatible = "fixed-partitions";
+			#address-cells = <1>;
+			#size-cells = <1>;
+
+			/* 原厂 /proc/mtd 偏移与大小，逐条照抄 */
+			partition@0 {
+				label = "u-boot";
+				reg = <0x00000000 0x00200000>;
+				read-only;
+			};
+
+			partition@200000 {
+				label = "kernel0";
+				reg = <0x00200000 0x02000000>;
+			};
+
+			/* 当前启动槽（BootImageNum=0），OpenWrt 固件写这里 */
+			firmware: partition@2200000 {
+				label = "kernel1";
+				reg = <0x02200000 0x02000000>;
+			};
+
+			partition@4200000 {
+				label = "others";
+				reg = <0x04200000 0x00600000>;
+			};
+
+			partition@4800000 {
+				label = "parameter";
+				reg = <0x04800000 0x00400000>;
+				read-only;
+			};
+
+			partition@4c00000 {
+				label = "usercfg";
+				reg = <0x04c00000 0x00800000>;
+				read-only;
+			};
+
+			partition@5400000 {
+				label = "middleware";
+				reg = <0x05400000 0x00400000>;
+				read-only;
+			};
+
+			/* 原厂 wlan 分区拆开，JFFS2 永远擦不到裸 EEPROM */
+			wlan_fs_part: partition@5800000 {
+				label = "wlan-fs";
+				reg = <0x05800000 0x003e0000>;
+			};
+
+			wlan_cal_part: partition@5be0000 {
+				label = "wlan-cal";
+				reg = <0x05be0000 0x00020000>;
+			};
+
+			partition@5c00000 {
+				label = "phoneapp";
+				reg = <0x05c00000 0x00200000>;
+				read-only;
+			};
+
+			partition@5e00000 {
+				label = "phoneapp1";
+				reg = <0x05e00000 0x00200000>;
+				read-only;
+			};
+
+			partition@6000000 {
+				label = "osgi";
+				reg = <0x06000000 0x01e00000>;
+			};
+
+			partition@7e00000 {
+				label = "osgi1";
+				reg = <0x07e00000 0x01e00000>;
+			};
+
+			/* 原 plugin_data 90 MiB → UBI 容器（rootfs + rootfs_data） */
+			partition@9c00000 {
+				label = "ubi_data";
+				reg = <0x09c00000 0x05a00000>;
+			};
+
+			partition@ff60000 {
+				label = "gn25l95";
+				reg = <0x0ff60000 0x000a0000>;
+				read-only;
+			};
+		};
+	};
+};
+
+/* 并行 NAND 是启动设备，SPI flash 控制器不用 */
+&spifc {
+	status = "disabled";
+};
+
+/* USB3 DWC3 @ 0x09100000 */
+&usb0 {
+	status = "okay";
+};
+
+/*
+ * USB2 DWC2 @ 0x09000000（前面板那个口）。IRQ 必须是 SPI 44：
+ * 原厂 DTB 列了 34/36/44/48 由 cputype 选，本 SoC cputype=3 → 44。
+ * 未设 clocks/resets：USB2 由 clk 驱动的 TOP_CRM 全局使能序列打开。
+ */
+&usb2 {
+	compatible = "zte,zx279127-dwc2", "snps,dwc2";
+	interrupts = <GIC_SPI 44 IRQ_TYPE_LEVEL_HIGH>;
+	dr_mode = "host";
+	status = "okay";
+};
+
+/* 以太网：4 个内置 GbE PHY，MDIO 地址 0xa/0xb/0xc/0xd */
+&eth0 {
+	/* SoC dtsi 里为 Z500 的三口拓扑加了这条；GM630 是四口，必须删掉，
+	 * 否则驱动会按 wan/lan1/lan2 + reg{0,1,3} 校验并拒绝 probe。 */
+	/delete-property/ zte,three-port-only;
+	interrupts = <GIC_SPI 36 IRQ_TYPE_LEVEL_HIGH>;
+	status = "okay";
+
+	ethernet-ports {
+		#address-cells = <1>;
+		#size-cells = <0>;
+
+		port@0 {
+			reg = <0>;
+			label = "wan";
+			phy-mode = "internal";
+			phy-handle = <&phy10>;
+		};
+
+		port@1 {
+			reg = <1>;
+			label = "lan1";
+			phy-mode = "internal";
+			phy-handle = <&phy11>;
+		};
+
+		port@2 {
+			reg = <2>;
+			label = "lan2";
+			phy-mode = "internal";
+			phy-handle = <&phy12>;
+		};
+
+		port@3 {
+			reg = <3>;
+			label = "lan3";
+			phy-mode = "internal";
+			phy-handle = <&phy13>;
+		};
+	};
+};
+
+&mdio0 {
+	status = "okay";
+
+	phy10: ethernet-phy@a {
+		reg = <0x0a>;
+	};
+
+	phy11: ethernet-phy@b {
+		reg = <0x0b>;
+	};
+
+	phy12: ethernet-phy@c {
+		reg = <0x0c>;
+	};
+
+	phy13: ethernet-phy@d {
+		reg = <0x0d>;
+	};
+};
+
+&uart0 {
+	status = "okay";
+};
+
+/*
+ * WiFi：两张卡共用一根全局复位，原厂是 GPIO 52（&gpio3 4，低有效），
+ * 只在 pcie0 上声明一次；pcie1 不再声明，避免两个控制器抢同一个 GPIO。
+ * 校准数据由 board.d/hotplug 脚本从原厂 JFFS2 的 wlan-fs 拷到 wlan-cal。
+ */
+&pcie0 {
+	reset-gpios = <&gpio3 4 GPIO_ACTIVE_LOW>;
+	status = "okay";
+
+	wifi@0,0 {
+		compatible = "mediatek,mt76";
+		reg = <0 0 0 0 0>;
+		mediatek,mtd-eeprom = <&wlan_cal_part 0x0>;
+	};
+};
+
+&pcie1 {
+	status = "okay";
+
+	wifi@0,0 {
+		compatible = "mediatek,mt76";
+		reg = <0 0 0 0 0>;
+		mediatek,mtd-eeprom = <&wlan_cal_part 0x200>;
+	};
+};
+
+/* 原厂 U-Boot 不开 TWD，Linux 侧也不要 probe，免得自己把自己重启 */
+&watchdog0 {
+	status = "disabled";
+};

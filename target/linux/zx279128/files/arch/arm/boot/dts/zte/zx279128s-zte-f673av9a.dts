@@ -1,0 +1,341 @@
+// SPDX-License-Identifier: GPL-2.0-only OR BSD-2-Clause
+/*
+ * ZTE F673AV9A — ZX279128S（双 A9，1 GHz，cpuid 0x27912810），
+ * 512 MiB RAM @0x40000000，256 MiB SPI-NAND（Micron MT29F2G01ABAGDWB，
+ * id 2c 24 / oob 40B / page 2048B / erase 128KiB）挂在 spifc@94406000，
+ * 4x 内置 GbE PHY，MT7603EN(2.4G) + MT7613AEN/MT7663(5G)。
+ *
+ * 注意：与 GM630 相反，这台机的并行 Denali 控制器（nand@00d80000）原厂
+ * DTB 里就是 disabled，启动介质是 spifc 上的 SPI-NAND，所以这里只用 spifc。
+ *
+ * 事实来源：work/f673dump 的原厂 DTB（appended 7855B）/ U-Boot 串口日志 +
+ * a520ass/openwrt sanechips 分支的 zx279128s-zte-f673av9a.dts（已上板验证）。
+ */
+
+/dts-v1/;
+
+#include <dt-bindings/gpio/gpio.h>
+#include <dt-bindings/input/input.h>
+#include <dt-bindings/leds/common.h>
+
+#include "zx279128s.dtsi"
+
+/ {
+	model = "ZTE F673AV9A";
+	compatible = "zte,f673av9a", "zte,zx279128s";
+
+	aliases {
+		serial0 = &uart0;
+		led-boot = &led_power;
+		led-failsafe = &led_los;
+		led-running = &led_wlan;
+		led-upgrade = &led_power;
+	};
+
+	chosen {
+		stdout-path = "serial0:115200n8";
+		/* rootfs 在 ubi_data 的 "rootfs" UBI 卷；kernel 在 kernel1(0x1a00000) */
+		bootargs = "console=ttyAMA0,115200n8 ubi.mtd=ubi_data ubi.block=0,rootfs root=/dev/ubiblock0_0 rootfstype=squashfs ro";
+	};
+
+	memory@40000000 {
+		device_type = "memory";
+		reg = <0x40000000 0x20000000>;	/* 512 MiB */
+	};
+
+	leds {
+		compatible = "gpio-leds";
+
+		led_lan1: led-lan1 {
+			label = "f673av9a:green:lan1";
+			color = <LED_COLOR_ID_GREEN>;
+			function = LED_FUNCTION_LAN;
+			gpios = <&gpio3 8 GPIO_ACTIVE_LOW>;
+		};
+
+		led_lan2: led-lan2 {
+			label = "f673av9a:green:lan2";
+			color = <LED_COLOR_ID_GREEN>;
+			function = LED_FUNCTION_LAN;
+			gpios = <&gpio3 9 GPIO_ACTIVE_LOW>;
+		};
+
+		led_lan3: led-lan3 {
+			label = "f673av9a:green:lan3";
+			color = <LED_COLOR_ID_GREEN>;
+			function = LED_FUNCTION_LAN;
+			gpios = <&gpio3 10 GPIO_ACTIVE_LOW>;
+		};
+
+		led_lan4: led-lan4 {
+			label = "f673av9a:green:lan4";
+			color = <LED_COLOR_ID_GREEN>;
+			function = LED_FUNCTION_LAN;
+			gpios = <&gpio3 11 GPIO_ACTIVE_LOW>;
+		};
+
+		led_pon: led-pon {
+			label = "f673av9a:green:pon";
+			color = <LED_COLOR_ID_GREEN>;
+			function = LED_FUNCTION_WAN;
+			gpios = <&gpio2 9 GPIO_ACTIVE_LOW>;
+		};
+
+		led_los: led-los {
+			label = "f673av9a:red:los";
+			color = <LED_COLOR_ID_RED>;
+			function = LED_FUNCTION_FAULT;
+			gpios = <&gpio0 8 GPIO_ACTIVE_LOW>;
+		};
+
+		led_power: led-power {
+			label = "f673av9a:green:power";
+			color = <LED_COLOR_ID_GREEN>;
+			function = LED_FUNCTION_POWER;
+			gpios = <&gpio2 8 GPIO_ACTIVE_LOW>;
+		};
+
+		led_wlan: led-wlan {
+			label = "f673av9a:green:wlan";
+			color = <LED_COLOR_ID_GREEN>;
+			function = LED_FUNCTION_WLAN;
+			gpios = <&gpio0 12 GPIO_ACTIVE_LOW>;
+		};
+
+		led_wps: led-wps {
+			label = "f673av9a:green:wps";
+			color = <LED_COLOR_ID_GREEN>;
+			function = LED_FUNCTION_WPS;
+			gpios = <&gpio3 12 GPIO_ACTIVE_LOW>;
+		};
+	};
+
+	/* 同 GM630：必须 polled，IRQ 模式会 RCU lockup */
+	keys {
+		compatible = "gpio-keys-polled";
+		poll-interval = <50>;
+
+		key-reset {
+			label = "reset";
+			gpios = <&gpio0 2 GPIO_ACTIVE_LOW>;
+			linux,code = <KEY_RESTART>;
+			debounce-interval = <60>;
+		};
+
+		key-wps {
+			label = "wps";
+			gpios = <&gpio0 1 GPIO_ACTIVE_LOW>;
+			linux,code = <KEY_WPS_BUTTON>;
+			debounce-interval = <60>;
+		};
+
+		key-wlan {
+			label = "wlan";
+			gpios = <&gpio0 3 GPIO_ACTIVE_LOW>;
+			linux,code = <KEY_RFKILL>;
+			debounce-interval = <60>;
+		};
+	};
+};
+
+/* 并行 Denali：原厂就 disabled，保持关闭 */
+&nand0 {
+	status = "disabled";
+};
+
+/*
+ * SPI-NAND（256 MiB）。分区照抄原厂 /proc/mtd：
+ *   mtd1 u-boot 0x0..0x200000      mtd2 others 0x200000..0x600000
+ *   mtd3 parameter 0x600000..0xa00000   mtd4 wlan 0xa00000..0xe00000
+ *   mtd5 usercfg 0xe00000..0x1600000    mtd6 middleware 0x1600000..0x1a00000
+ *   mtd7 kernel1 0x1a00000..0x3a00000   mtd8 kernel2 0x3a00000..0x5a00000
+ *   mtd9 osgi1 0x5a00000..0x8c00000     mtd10 osgi2 0x8c00000..0xbe00000
+ *   mtd11 plugin_data 0xbe00000..0xff00000 → 这里改作 ubi_data (65 MiB)
+ * 原厂 rootfs 是塞在 kernel 槽里的 JFFS2，不是独立物理区。
+ */
+&spifc {
+	status = "okay";
+
+	flash@0 {
+		compatible = "spi-nand";
+		reg = <0>;
+		spi-max-frequency = <50000000>;
+		spi-rx-bus-width = <2>;
+		spi-tx-bus-width = <1>;
+
+		partitions {
+			compatible = "fixed-partitions";
+			#address-cells = <1>;
+			#size-cells = <1>;
+
+			partition@0 {
+				label = "u-boot";
+				reg = <0x0000000 0x0200000>;
+				read-only;
+			};
+
+			partition@200000 {
+				label = "others";
+				reg = <0x0200000 0x0400000>;
+				read-only;
+			};
+
+			partition@600000 {
+				label = "parameter";
+				reg = <0x0600000 0x0400000>;
+				read-only;
+			};
+
+			/* wlan 分区拆开：JFFS2 段 + 独立 128 KiB 校准段 */
+			wlan_fs_part: partition@a00000 {
+				label = "wlan-fs";
+				reg = <0x0a00000 0x03e0000>;
+			};
+
+			wlan_cal_part: partition@de0000 {
+				label = "wlan-cal";
+				reg = <0x0de0000 0x0020000>;
+			};
+
+			partition@e00000 {
+				label = "usercfg";
+				reg = <0x0e00000 0x0800000>;
+			};
+
+			partition@1600000 {
+				label = "middleware";
+				reg = <0x1600000 0x0400000>;
+			};
+
+			/* OpenWrt 固件槽（原厂从这里的 JFFS2 里取 0uImage 启动） */
+			firmware: partition@1a00000 {
+				label = "kernel1";
+				reg = <0x1a00000 0x02000000>;
+			};
+
+			partition@3a00000 {
+				label = "kernel2";
+				reg = <0x3a00000 0x02000000>;
+			};
+
+			partition@5a00000 {
+				label = "osgi1";
+				reg = <0x5a00000 0x03200000>;
+			};
+
+			partition@8c00000 {
+				label = "osgi2";
+				reg = <0x8c00000 0x03200000>;
+			};
+
+			partition@be00000 {
+				label = "ubi_data";
+				reg = <0xbe00000 0x04100000>;
+			};
+		};
+	};
+};
+
+/* USB3 DWC3 */
+&usb0 {
+	status = "okay";
+};
+
+/* USB2 DWC2，IRQ 同样必须是 SPI 44（cputype=3） */
+&usb2 {
+	compatible = "zte,zx279127-dwc2", "snps,dwc2";
+	interrupts = <GIC_SPI 44 IRQ_TYPE_LEVEL_HIGH>;
+	dr_mode = "host";
+	status = "okay";
+};
+
+/* 以太网：4 个内置 GbE PHY，MDIO 0xa/0xb/0xc/0xd */
+&eth0 {
+	/delete-property/ zte,three-port-only;
+	interrupts = <GIC_SPI 36 IRQ_TYPE_LEVEL_HIGH>;
+	status = "okay";
+
+	ethernet-ports {
+		#address-cells = <1>;
+		#size-cells = <0>;
+
+		port@0 {
+			reg = <0>;
+			label = "wan";
+			phy-mode = "internal";
+			phy-handle = <&phy10>;
+		};
+
+		port@1 {
+			reg = <1>;
+			label = "lan1";
+			phy-mode = "internal";
+			phy-handle = <&phy11>;
+		};
+
+		port@2 {
+			reg = <2>;
+			label = "lan2";
+			phy-mode = "internal";
+			phy-handle = <&phy12>;
+		};
+
+		port@3 {
+			reg = <3>;
+			label = "lan3";
+			phy-mode = "internal";
+			phy-handle = <&phy13>;
+		};
+	};
+};
+
+&mdio0 {
+	status = "okay";
+
+	phy10: ethernet-phy@a {
+		reg = <0x0a>;
+	};
+
+	phy11: ethernet-phy@b {
+		reg = <0x0b>;
+	};
+
+	phy12: ethernet-phy@c {
+		reg = <0x0c>;
+	};
+
+	phy13: ethernet-phy@d {
+		reg = <0x0d>;
+	};
+};
+
+&uart0 {
+	status = "okay";
+};
+
+/* WiFi：两张卡共用 GPIO 52（&gpio3 4）复位，只在 pcie0 上声明一次 */
+&pcie0 {
+	reset-gpios = <&gpio3 4 GPIO_ACTIVE_LOW>;
+	status = "okay";
+
+	wifi@0,0 {
+		compatible = "mediatek,mt76";
+		reg = <0 0 0 0 0>;
+		mediatek,mtd-eeprom = <&wlan_cal_part 0x0>;
+	};
+};
+
+&pcie1 {
+	status = "okay";
+
+	wifi@0,0 {
+		compatible = "mediatek,mt76";
+		reg = <0 0 0 0 0>;
+		mediatek,mtd-eeprom = <&wlan_cal_part 0x200>;
+	};
+};
+
+/* 原厂 U-Boot 不 arm TWD，Linux 侧不 probe */
+&watchdog0 {
+	status = "disabled";
+};

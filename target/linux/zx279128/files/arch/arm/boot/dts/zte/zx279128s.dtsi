@@ -406,7 +406,6 @@
 			compatible = "zte,zx279128s-ppe";
 			reg = <0x92000000 0x400000>;
 			interrupts = <GIC_SPI 36 IRQ_TYPE_LEVEL_HIGH>;
-			zte,three-port-only;
 			status = "disabled";
 		};
 
