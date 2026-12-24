@@ -25,32 +25,4 @@ ifneq ($(DUMP),1)
   endif
 endif
 
-# Persistent ZX279128 kernels embed a tiny source-built boot shim initramfs so
-# stock U-Boot's hardcoded root=/dev/mtdblock8 jffs2 cmdline cleanly switches
-# to SquashFS ("openwrt") + UBIFS ("rootfs_data"). Scoped strictly to this
-# target without touching include/kernel-defaults.mk.
-ZX279128_BOOT_INITRAMFS_DIR := $(KDIR)/zx279128-boot-initramfs
-
-define Kernel/SetNoInitramfs
-	rm -rf $(ZX279128_BOOT_INITRAMFS_DIR)
-	mkdir -p $(ZX279128_BOOT_INITRAMFS_DIR)/dev \
-		$(ZX279128_BOOT_INITRAMFS_DIR)/proc \
-		$(ZX279128_BOOT_INITRAMFS_DIR)/sys \
-		$(ZX279128_BOOT_INITRAMFS_DIR)/rom \
-		$(ZX279128_BOOT_INITRAMFS_DIR)/ovl \
-		$(ZX279128_BOOT_INITRAMFS_DIR)/newroot
-	$(TARGET_CC) $(TARGET_CFLAGS) -Os -static -Wall -Wextra -Werror \
-		-o $(ZX279128_BOOT_INITRAMFS_DIR)/init \
-		$(CURDIR)/initramfs/init.c
-	$(TARGET_CROSS)strip $(ZX279128_BOOT_INITRAMFS_DIR)/init
-	mv $(LINUX_DIR)/.config.set $(LINUX_DIR)/.config.old
-	grep -v INITRAMFS $(LINUX_DIR)/.config.old > $(LINUX_DIR)/.config.set
-	echo 'CONFIG_INITRAMFS_SOURCE="$(ZX279128_BOOT_INITRAMFS_DIR)"' >> $(LINUX_DIR)/.config.set
-	echo 'CONFIG_INITRAMFS_ROOT_UID=0' >> $(LINUX_DIR)/.config.set
-	echo 'CONFIG_INITRAMFS_ROOT_GID=0' >> $(LINUX_DIR)/.config.set
-	echo 'CONFIG_INITRAMFS_COMPRESSION_GZIP=y' >> $(LINUX_DIR)/.config.set
-	echo '# CONFIG_INITRAMFS_FORCE is not set' >> $(LINUX_DIR)/.config.set
-	echo '# CONFIG_INITRAMFS_PRESERVE_MTIME is not set' >> $(LINUX_DIR)/.config.set
-endef
-
 $(eval $(call BuildTarget))
