@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-zte_f673av9a_kernel_image.py — 按 ZTE F673AV9a 原厂格式处理 OpenWrt 内核镜像
+zte_zxhn-f673av9a_kernel_image.py — 按 ZTE ZXHN F673AV9a 原厂格式处理 OpenWrt 内核镜像
                             产出可直接写入 kernel1 / kernel2 槽的镜像
 
 为什么需要这一步
@@ -69,27 +69,27 @@ F673AV9a（ZX279128S，512 MiB RAM，256 MiB SPI NAND）的 kernel 槽不是裸 
 用法
 ====
     # 看原厂 dump 的头（拿 f673.bin 当基准）
-    python3 zte_f673av9a_kernel_image.py dump work/f673.bin
+    python3 zte_zxhn-f673av9a_kernel_image.py dump work/f673.bin
 
     # 裸放：套头，uImage 紧跟 0x140，填充到 32 MiB 槽
-    python3 zte_f673av9a_kernel_image.py build \\
+    python3 zte_zxhn-f673av9a_kernel_image.py build \\
         bin/targets/sanechips/*/*-initramfs.uImage -o f673-kernel1.bin
 
     # 复刻原厂：payload（jffs2 卷）放在 0x20000，中间填 0x00
-    python3 zte_f673av9a_kernel_image.py build f673-rootfs.jffs2 \\
+    python3 zte_zxhn-f673av9a_kernel_image.py build f673-rootfs.jffs2 \\
         --payload-at 0x20000 --fill 00 -o f673-kernel1.bin
 
     # 复刻原厂：内核 → 改名 0uImage → 自造 JFFS2 → 套头（推荐）
-    python3 zte_f673av9a_kernel_image.py pack kernel.uImage -o f673-kernel1.bin
+    python3 zte_zxhn-f673av9a_kernel_image.py pack kernel.uImage -o f673-kernel1.bin
 
     # 按实际大小：卷不补，只按 128k 对齐
-    python3 zte_f673av9a_kernel_image.py pack kernel.uImage \\
+    python3 zte_zxhn-f673av9a_kernel_image.py pack kernel.uImage \\
         --jffs2-pad 0 -o f673-kernel1.bin
 
     # 校验、抽取、导出模板
-    python3 zte_f673av9a_kernel_image.py verify f673-kernel1.bin
-    python3 zte_f673av9a_kernel_image.py extract f673-kernel1.bin -o kernel.uImage
-    python3 zte_f673av9a_kernel_image.py template work/f673.bin -o f673-hdr.bin
+    python3 zte_zxhn-f673av9a_kernel_image.py verify f673-kernel1.bin
+    python3 zte_zxhn-f673av9a_kernel_image.py extract f673-kernel1.bin -o kernel.uImage
+    python3 zte_zxhn-f673av9a_kernel_image.py template work/f673.bin -o f673-hdr.bin
 
 pack 与 build 的分工
 ====================
@@ -140,13 +140,13 @@ F673 的 kernel1 / kernel2 槽都是 32 MiB），尾部铺 0xFF；--no-pad 关�
 ==================
 target/linux/sanechips/image/Makefile.f673 里：
 
-    define Build/zte-f673av9a-hdr
-        python3 $(TOPDIR)/tools/zte_f673av9a_kernel_image.py \\
+    define Build/zte-zxhn-f673av9a-hdr
+        python3 $(TOPDIR)/tools/zte_zxhn-f673av9a_kernel_image.py \\
             pack $@ -o $@.new --quiet
         mv $@.new $@
     endef
 
-    KERNEL := kernel-bin | append-dtb | uImage none | zte-f673av9a-hdr
+    KERNEL := kernel-bin | append-dtb | uImage none | zte-zxhn-f673av9a-hdr
 
 零依赖：只用标准库，Python 3.6+。
 """
@@ -1024,8 +1024,8 @@ def cmd_template(args):
 
 def main(argv):
     ap = argparse.ArgumentParser(
-        prog='zte_f673av9a_kernel_image.py',
-        description='按 ZTE F673AV9a 原厂格式处理 OpenWrt 内核镜像',
+        prog='zte_zxhn-f673av9a_kernel_image.py',
+        description='按 ZTE ZXHN F673AV9a 原厂格式处理 OpenWrt 内核镜像',
         formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog='示例：\n'
                '  %(prog)s dump work/f673.bin\n'

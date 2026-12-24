@@ -445,7 +445,7 @@ gm630_do_upgrade() {
 }
 
 
-# --- ZTE F673AV9A / F653GV9 (ZX27912x, 256 MiB SPI-NAND): kernel in the
+# --- ZTE ZXHN F673AV9A / F653GV9 (ZX27912x, 256 MiB SPI-NAND): kernel in the
 # kernel1 MTD slot (ZTE head + JFFS2 volume holding "0uImage", which U-Boot
 # extracts by name), rootfs in a UBI container on the "ubi_data" MTD
 # partition (stock plugin_data).  Same squashfs-on-UBI layout as GM630:
@@ -522,8 +522,8 @@ zte_spi_ubi_do_upgrade() {
 	nand_do_upgrade "$tar_file"
 }
 
-f673av9a_check_image() { zte_spi_ubi_check_image "$1" zte_f673av9a; }
-f673av9a_do_upgrade()  { zte_spi_ubi_do_upgrade "$1" zte_f673av9a; }
+zxhn_f673av9a_check_image() { zte_spi_ubi_check_image "$1" zte_zxhn-f673av9a; }
+zxhn_f673av9a_do_upgrade()  { zte_spi_ubi_do_upgrade "$1" zte_zxhn-f673av9a; }
 
 platform_check_image() {
 	[ "$#" -gt 1 ] && return 1
@@ -535,8 +535,8 @@ platform_check_image() {
 	zte,zxhn-gm630)
 		gm630_check_image "$1"
 		;;
-	zte,f673av9a)
-		f673av9a_check_image "$1"
+	zte,zxhn-f673av9a)
+		zxhn_f673av9a_check_image "$1"
 		;;
 	*)
 		v "Unsupported zx279128 board: $(board_name)"
@@ -555,8 +555,8 @@ platform_do_upgrade() {
 	zte,zxhn-gm630)
 		gm630_do_upgrade "$1"
 		;;
-	zte,f673av9a)
-		f673av9a_do_upgrade "$1"
+	zte,zxhn-f673av9a)
+		zxhn_f673av9a_do_upgrade "$1"
 		;;
 	*)
 		default_do_upgrade "$1"

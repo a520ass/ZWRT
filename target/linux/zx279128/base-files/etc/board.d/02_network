@@ -11,7 +11,7 @@ zte,zxhn-z500)
 zte,zxhn-gm630)
 	ucidef_set_interfaces_lan_wan "lan1 lan2 lan3" "wan"
 	;;
-zte,f673av9a)
+zte,zxhn-f673av9a)
 	ucidef_set_interfaces_lan_wan "lan1 lan2 lan3" "wan"
 	;;
 esac

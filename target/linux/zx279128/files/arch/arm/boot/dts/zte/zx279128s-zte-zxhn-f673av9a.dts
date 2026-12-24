@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-only OR BSD-2-Clause
 /*
- * ZTE F673AV9A — ZX279128S（双 A9，1 GHz，cpuid 0x27912810），
+ * ZTE ZXHN F673AV9A — ZX279128S（双 A9，1 GHz，cpuid 0x27912810），
  * 512 MiB RAM @0x40000000，256 MiB SPI-NAND（Micron MT29F2G01ABAGDWB，
  * id 2c 24 / oob 40B / page 2048B / erase 128KiB）挂在 spifc@94406000，
  * 4x 内置 GbE PHY，MT7603EN(2.4G) + MT7613AEN/MT7663(5G)。
@@ -9,7 +9,7 @@
  * DTB 里就是 disabled，启动介质是 spifc 上的 SPI-NAND，所以这里只用 spifc。
  *
  * 事实来源：work/f673dump 的原厂 DTB（appended 7855B）/ U-Boot 串口日志 +
- * a520ass/openwrt sanechips 分支的 zx279128s-zte-f673av9a.dts（已上板验证）。
+ * a520ass/openwrt sanechips 分支的 zx279128s-zte-zxhn-f673av9a.dts（已上板验证）。
  */
 
 /dts-v1/;
@@ -21,8 +21,8 @@
 #include "zx279128s.dtsi"
 
 / {
-	model = "ZTE F673AV9A";
-	compatible = "zte,f673av9a", "zte,zx279128s";
+	model = "ZTE ZXHN F673AV9A";
+	compatible = "zte,zxhn-f673av9a", "zte,zx279128s";
 
 	aliases {
 		serial0 = &uart0;
@@ -47,63 +47,63 @@
 		compatible = "gpio-leds";
 
 		led_lan1: led-lan1 {
-			label = "f673av9a:green:lan1";
+			label = "zxhn-f673av9a:green:lan1";
 			color = <LED_COLOR_ID_GREEN>;
 			function = LED_FUNCTION_LAN;
 			gpios = <&gpio3 8 GPIO_ACTIVE_LOW>;
 		};
 
 		led_lan2: led-lan2 {
-			label = "f673av9a:green:lan2";
+			label = "zxhn-f673av9a:green:lan2";
 			color = <LED_COLOR_ID_GREEN>;
 			function = LED_FUNCTION_LAN;
 			gpios = <&gpio3 9 GPIO_ACTIVE_LOW>;
 		};
 
 		led_lan3: led-lan3 {
-			label = "f673av9a:green:lan3";
+			label = "zxhn-f673av9a:green:lan3";
 			color = <LED_COLOR_ID_GREEN>;
 			function = LED_FUNCTION_LAN;
 			gpios = <&gpio3 10 GPIO_ACTIVE_LOW>;
 		};
 
 		led_lan4: led-lan4 {
-			label = "f673av9a:green:lan4";
+			label = "zxhn-f673av9a:green:lan4";
 			color = <LED_COLOR_ID_GREEN>;
 			function = LED_FUNCTION_LAN;
 			gpios = <&gpio3 11 GPIO_ACTIVE_LOW>;
 		};
 
 		led_pon: led-pon {
-			label = "f673av9a:green:pon";
+			label = "zxhn-f673av9a:green:pon";
 			color = <LED_COLOR_ID_GREEN>;
 			function = LED_FUNCTION_WAN;
 			gpios = <&gpio2 9 GPIO_ACTIVE_LOW>;
 		};
 
 		led_los: led-los {
-			label = "f673av9a:red:los";
+			label = "zxhn-f673av9a:red:los";
 			color = <LED_COLOR_ID_RED>;
 			function = LED_FUNCTION_FAULT;
 			gpios = <&gpio0 8 GPIO_ACTIVE_LOW>;
 		};
 
 		led_power: led-power {
-			label = "f673av9a:green:power";
+			label = "zxhn-f673av9a:green:power";
 			color = <LED_COLOR_ID_GREEN>;
 			function = LED_FUNCTION_POWER;
 			gpios = <&gpio2 8 GPIO_ACTIVE_LOW>;
 		};
 
 		led_wlan: led-wlan {
-			label = "f673av9a:green:wlan";
+			label = "zxhn-f673av9a:green:wlan";
 			color = <LED_COLOR_ID_GREEN>;
 			function = LED_FUNCTION_WLAN;
 			gpios = <&gpio0 12 GPIO_ACTIVE_LOW>;
 		};
 
 		led_wps: led-wps {
-			label = "f673av9a:green:wps";
+			label = "zxhn-f673av9a:green:wps";
 			color = <LED_COLOR_ID_GREEN>;
 			function = LED_FUNCTION_WPS;
 			gpios = <&gpio3 12 GPIO_ACTIVE_LOW>;

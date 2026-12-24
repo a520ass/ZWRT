@@ -16,12 +16,12 @@ zte,zxhn-gm630)
 	ucidef_set_led_netdev "wan" "WAN" "gm630:green:pon" "wan" "link tx rx"
 	ucidef_set_led_switch "los" "LOS" "gm630:red:los" "switch0" "link"
 	;;
-zte,f673av9a)
-	ucidef_set_led_netdev "lan1" "LAN1" "f673av9a:green:lan1" "lan1" "link tx rx"
-	ucidef_set_led_netdev "lan2" "LAN2" "f673av9a:green:lan2" "lan2" "link tx rx"
-	ucidef_set_led_netdev "lan3" "LAN3" "f673av9a:green:lan3" "lan3" "link tx rx"
-	ucidef_set_led_netdev "wan" "WAN" "f673av9a:green:pon" "wan" "link tx rx"
-	ucidef_set_led_switch "los" "LOS" "f673av9a:red:los" "switch0" "link"
+zte,zxhn-f673av9a)
+	ucidef_set_led_netdev "lan1" "LAN1" "zxhn-f673av9a:green:lan1" "lan1" "link tx rx"
+	ucidef_set_led_netdev "lan2" "LAN2" "zxhn-f673av9a:green:lan2" "lan2" "link tx rx"
+	ucidef_set_led_netdev "lan3" "LAN3" "zxhn-f673av9a:green:lan3" "lan3" "link tx rx"
+	ucidef_set_led_netdev "wan" "WAN" "zxhn-f673av9a:green:pon" "wan" "link tx rx"
+	ucidef_set_led_switch "los" "LOS" "zxhn-f673av9a:red:los" "switch0" "link"
 	;;
 esac
 
