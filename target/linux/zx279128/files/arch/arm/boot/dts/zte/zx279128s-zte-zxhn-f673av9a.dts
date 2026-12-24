@@ -36,6 +36,12 @@
 		stdout-path = "serial0:115200n8";
 		/* rootfs 在 ubi_data 的 "rootfs" UBI 卷；kernel 在 kernel1(0x1a00000) */
 		bootargs = "console=ttyAMA0,115200n8 ubi.mtd=ubi_data ubi.block=0,rootfs root=/dev/ubiblock0_0 rootfstype=squashfs ro";
+		/*
+		 * 原厂 U-Boot 的 bootargs 每次启动都从 configfile=zxic_pubconfig.bcb
+		 * 还原，串口下改不了；CONFIG_CMDLINE_OVERRIDE=y 时下面这行会整体
+		 * 替换内核 cmdline（903-arm-add-cmdline-override.patch）。
+		 */
+		bootargs-override = "console=ttyAMA0,115200n8 ubi.mtd=ubi_data ubi.block=0,rootfs root=/dev/ubiblock0_0 rootfstype=squashfs ro";
 	};
 
 	memory@40000000 {
