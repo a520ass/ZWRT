@@ -1,0 +1,31 @@
+Subject: [PATCH] usb: dwc3: generic-plat: add ZTE ZX279128S
+
+The ZX279128S USB3 controller is a plain DWC3 whose TOPCRM clocks and
+resets are already described in the SoC dtsi (clock-names ref /
+bus_early / suspend, four reset lines).  The generic platform glue is
+therefore sufficient: it asserts and deasserts the reset array, enables
+all clocks and probes the core with the default properties.  Only the
+compatible string is missing.
+
+---
+--- a/drivers/usb/dwc3/dwc3-generic-plat.c
++++ b/drivers/usb/dwc3/dwc3-generic-plat.c
+@@ -237,6 +237,7 @@
+ 	{ .compatible = "fsl,ls1028a-dwc3", &fsl_ls1028_dwc3},
+ 	{ .compatible = "eswin,eic7700-dwc3", &eic7700_dwc3},
+ 	{ .compatible = "starfive,jhb100-dwc3", },
++	{ .compatible = "zte,zx279128s-dwc3", },
+ 	{ /* sentinel */ }
+ };
+ MODULE_DEVICE_TABLE(of, dwc3_generic_of_match);
+--- a/drivers/usb/dwc3/Kconfig
++++ b/drivers/usb/dwc3/Kconfig
+@@ -207,7 +207,7 @@
+ 	default USB_DWC3
+ 	help
+ 	  Support USB3 functionality in simple SoC integrations.
+-	  Currently supports SpacemiT DWC USB3. Platforms using
++	  Currently supports SpacemiT and ZTE ZX279128S DWC USB3. Platforms using
+ 	  dwc3-of-simple can easily switch to dwc3-generic by flattening
+ 	  the dwc3 child node in the device tree.
+ 	  Say 'Y' or 'M' here if your platform integrates DWC3 in a similar way.
