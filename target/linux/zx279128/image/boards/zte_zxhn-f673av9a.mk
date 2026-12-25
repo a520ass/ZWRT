@@ -3,19 +3,14 @@
 # ZTE ZXHN F673AV9A（ZX279128S，512 MiB RAM，256 MiB SPI-NAND，GPON ONT）
 #  - 4x 内置 GbE PHY（wan/lan1..lan3，MDIO 0xa/0xb/0xc/0xd）
 #  - MT7603EN(2.4G) + MT7613AEN/MT7663(5G)，共用 GPIO52 复位
-#  - kernel 写 kernel1(0x1a00000)，rootfs 在 ubi_data(0xbe00000) 的 UBI 卷
 #
-# 关键：原厂 U-Boot 不是取"裸 uImage"，而是从 kernel 槽里的 JFFS2 卷中
-# 按文件名取 0uImage（槽内 +0x00000 是 0x140 字节 ZTE 头，+0x140 起是
-# 0x00 填充到 +0x20000，然后是 JFFS2）。所以这里必须自己造一个 JFFS2 卷，
-# 不能把 uImage 贴到某个偏移就完事 —— 由 tools/zte_zxhn-f673av9a_kernel_image.py
-# 的 pack 子命令完成。
-
-define Build/zte-zxhn-f673av9a-hdr
-	python3 $(TOPDIR)/tools/zte_zxhn-f673av9a_kernel_image.py \
-		pack $@ -o $@.new --jffs2-pad 0 --no-pad --quiet
-	mv $@.new $@
-endef
+# 镜像形态照 a520ass/ZWRT 的 zte nand-ubi 模板（参考 ZXHN F7015MV3）：
+#   kernel  16 MiB 裸 FIT(.itb) @0x1a00000，U-Boot 直接 bootm <addr>#config-1
+#   ubi    213 MiB 动态 UBI @0x2a00000（ubi0:rootfs squashfs +
+#          ubi0:rootfs_data ubifs，由平台脚本在 sysupgrade 时建卷）
+# 即不再走"ZTE 0x140 头 + JFFS2 卷里取 0uImage"的老内核槽，也不再单独
+# 占 ubi_data：kernel2/osgi1/osgi2/plugin_data 全部回收进一个大 UBI。
+# 前提是 2ndstage U-Boot 支持读裸 kernel 分区 + bootm FIT（见 dts 注释）。
 
 ZTE_ZXHN_F673AV9A_PACKAGES := \
 	kmod-mt7603 kmod-mt7615e kmod-mt7663-firmware-ap \
@@ -35,23 +30,28 @@ define Device/zte_zxhn-f673av9a
   KERNEL_NAME := zImage
   KERNEL_LOADADDR := 0x40008000
   KERNEL_ENTRY := 0x40008000
-  KERNEL_SIZE := 32768k
+  KERNEL_SIZE := 16384k
+  KERNEL_SUFFIX := .itb
+  # ITS 里的配置名，U-Boot 侧 bootm <addr>#config-1 对应
+  DEVICE_DTS_CONFIG := config-1
 
-  # 量产：uImage 塞进 JFFS2 卷，卷外套 0x140 字节 ZTE 头，写 kernel1
-  KERNEL := kernel-bin | append-dtb | uImage none | zte-zxhn-f673av9a-hdr
-  # 冒烟：裸 uImage，tftp 到 0x44000000 后 bootm（kernel 会被重定位到 0x48008000）
-  KERNEL_INITRAMFS := kernel-bin | append-dtb | uImage-ramboot-zx128
-  KERNEL_INITRAMFS_SUFFIX := .uImage
+  # zImage 本身已是自解压镜像，不再套一层压缩（fit none 只做容器）
+  KERNEL := kernel-bin | fit none $$(KDIR)/image-$$(firstword $$(DEVICE_DTS)).dtb
+  # 冒烟/救砖：带 initrd 的 FIT，tftp 到 0x44000000 后 bootm <addr>#config-1
+  KERNEL_INITRAMFS := kernel-bin | gzip | fit gzip $$(KDIR)/image-$$(firstword $$(DEVICE_DTS)).dtb with-initrd
+  KERNEL_INITRAMFS_SUFFIX := .itb
 
-  # kernel1 32 MiB；ubi_data 65 MiB
-  IMAGE_SIZE := 66560k
+  # kernel 16 MiB；ubi 213 MiB（0x2a00000..0xff00000）
+  IMAGE_SIZE := 218112k
   PAGESIZE := 2048
   BLOCKSIZE := 128k
   UBINIZE_OPTS := -E 5
 
   DEVICE_PACKAGES := $(ZTE_ZXHN_F673AV9A_PACKAGES)
-  IMAGES := sysupgrade.tar factory.ubi
-  IMAGE/sysupgrade.tar := sysupgrade-tar | append-metadata
-  IMAGE/factory.ubi := append-ubi | check-size $$$$(IMAGE_SIZE)
+  IMAGES := sysupgrade.bin factory.ubi
+  IMAGE/sysupgrade.bin := sysupgrade-tar | append-metadata
+  # 整盘 UBI（rootfs 卷 autoresize，首次启动由 fstools 建 rootfs_data），
+  # 供 U-Boot 下 nand erase ubi + nand write 直接恢复
+  IMAGE/factory.ubi := append-ubi
 endef
 TARGET_DEVICES += zte_zxhn-f673av9a

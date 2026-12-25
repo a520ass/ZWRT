@@ -34,14 +34,19 @@
 
 	chosen {
 		stdout-path = "serial0:115200n8";
-		/* rootfs 在 ubi_data 的 "rootfs" UBI 卷；kernel 在 kernel1(0x1a00000) */
-		bootargs = "console=ttyAMA0,115200n8 ubi.mtd=ubi_data ubi.block=0,rootfs root=/dev/ubiblock0_0 rootfstype=squashfs ro";
+		/*
+		 * 大分区 nand-ubi：kernel 是 0x1a00000 上的裸 FIT（U-Boot bootm 传入
+		 * 的 dtb 就来自这个 FIT），rootfs 在 0x2a00000 起的动态 UBI 里：
+		 * ubi0:rootfs（squashfs，ubiblock 挂载）+ ubi0:rootfs_data（ubifs 覆盖层）。
+		 * 分区带 compatible = "linux,ubi"，所以不需要 ubi.mtd= 参数。
+		 */
+		bootargs = "console=ttyAMA0,115200n8 ubi.block=0,rootfs root=/dev/ubiblock0_0 rootfstype=squashfs ro";
 		/*
 		 * 原厂 U-Boot 的 bootargs 每次启动都从 configfile=zxic_pubconfig.bcb
 		 * 还原，串口下改不了；CONFIG_CMDLINE_OVERRIDE=y 时下面这行会整体
 		 * 替换内核 cmdline（903-arm-add-cmdline-override.patch）。
 		 */
-		bootargs-override = "console=ttyAMA0,115200n8 ubi.mtd=ubi_data ubi.block=0,rootfs root=/dev/ubiblock0_0 rootfstype=squashfs ro";
+		bootargs-override = "console=ttyAMA0,115200n8 ubi.block=0,rootfs root=/dev/ubiblock0_0 rootfstype=squashfs ro";
 	};
 
 	memory@40000000 {
@@ -150,14 +155,19 @@
 };
 
 /*
- * SPI-NAND（256 MiB）。分区照抄原厂 /proc/mtd：
- *   mtd1 u-boot 0x0..0x200000      mtd2 others 0x200000..0x600000
- *   mtd3 parameter 0x600000..0xa00000   mtd4 wlan 0xa00000..0xe00000
- *   mtd5 usercfg 0xe00000..0x1600000    mtd6 middleware 0x1600000..0x1a00000
- *   mtd7 kernel1 0x1a00000..0x3a00000   mtd8 kernel2 0x3a00000..0x5a00000
- *   mtd9 osgi1 0x5a00000..0x8c00000     mtd10 osgi2 0x8c00000..0xbe00000
- *   mtd11 plugin_data 0xbe00000..0xff00000 → 这里改作 ubi_data (65 MiB)
- * 原厂 rootfs 是塞在 kernel 槽里的 JFFS2，不是独立物理区。
+ * SPI-NAND（256 MiB）。前半段保留原厂只读分区，后半段按 a520ass/ZWRT 的
+ * nand-ubi 大分区（参考 ZXHN F7015MV3）重新划分：
+ *   mtd0 u-boot     0x0000000..0x0200000   2 MiB  RO
+ *   mtd1 others     0x0200000..0x0600000   4 MiB  RO
+ *   mtd2 parameter  0x0600000..0x0a00000   4 MiB  RO
+ *   mtd3 wlan-fs    0x0a00000..0x0de0000   3.875 MiB
+ *   mtd4 wlan-cal   0x0de0000..0x0e00000   128 KiB
+ *   mtd5 usercfg    0x0e00000..0x1600000   8 MiB  RO
+ *   mtd6 middleware 0x1600000..0x1a00000   4 MiB  RO
+ *   mtd7 kernel     0x1a00000..0x2a00000  16 MiB  裸 FIT(.itb)
+ *   mtd8 ubi        0x2a00000..0xff00000 213 MiB  linux,ubi
+ *   mtd9 bbt_reserved 0xff00000..0x10000000 1 MiB RO（SPI-NAND BBT 区）
+ * 原厂的 kernel2/osgi1/osgi2/plugin_data 全部回收进 mtd8 这一个 UBI。
  */
 &spifc {
 	status = "okay";
@@ -213,30 +223,26 @@
 				reg = <0x1600000 0x0400000>;
 			};
 
-			/* OpenWrt 固件槽（原厂从这里的 JFFS2 里取 0uImage 启动） */
-			firmware: partition@1a00000 {
-				label = "kernel1";
-				reg = <0x1a00000 0x02000000>;
+			/*
+			 * 固件区：kernel 裸 FIT（16 MiB）+ 大 UBI（213 MiB）。
+			 * 原厂 kernel1(32 MiB)/kernel2/osgi1/osgi2/plugin_data 合并。
+			 */
+			partition@1a00000 {
+				label = "kernel";
+				reg = <0x1a00000 0x01000000>;
 			};
 
-			partition@3a00000 {
-				label = "kernel2";
-				reg = <0x3a00000 0x02000000>;
+			partition@2a00000 {
+				compatible = "linux,ubi";
+				label = "ubi";
+				reg = <0x2a00000 0x0d500000>;
 			};
 
-			partition@5a00000 {
-				label = "osgi1";
-				reg = <0x5a00000 0x03200000>;
-			};
-
-			partition@8c00000 {
-				label = "osgi2";
-				reg = <0x8c00000 0x03200000>;
-			};
-
-			partition@be00000 {
-				label = "ubi_data";
-				reg = <0xbe00000 0x04100000>;
+			/* 顶部 1 MiB 是 SPI-NAND 的 BBT 区，保持只读不参与分区使用 */
+			partition@ff00000 {
+				label = "bbt_reserved";
+				reg = <0xff00000 0x00100000>;
+				read-only;
 			};
 		};
 	};
