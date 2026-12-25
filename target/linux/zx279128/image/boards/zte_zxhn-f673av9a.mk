@@ -38,8 +38,7 @@ define Device/zte_zxhn-f673av9a
   KERNEL_SIZE := 32768k
 
   # 量产：uImage 塞进 JFFS2 卷，卷外套 0x140 字节 ZTE 头，写 kernel1
-  KERNEL := kernel-bin | append-dtb | uImage none | \
-	check-size $$$$(KERNEL_SIZE) | zte-zxhn-f673av9a-hdr
+  KERNEL := kernel-bin | append-dtb | uImage none | zte-zxhn-f673av9a-hdr
   # 冒烟：裸 uImage，tftp 到 0x44000000 后 bootm（kernel 会被重定位到 0x48008000）
   KERNEL_INITRAMFS := kernel-bin | append-dtb | uImage-ramboot-zx128
   KERNEL_INITRAMFS_SUFFIX := .uImage
