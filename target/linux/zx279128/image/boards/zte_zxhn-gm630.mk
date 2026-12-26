@@ -16,7 +16,7 @@
 ZTE_GM630_PACKAGES := \
 	kmod-mt7603 kmod-mt7615e kmod-mt7663-firmware-ap \
 	wpad-basic-mbedtls wireless-regdb \
-	kmod-usb-dwc2 kmod-usb3 kmod-usb-dwc3 \
+	kmod-usb-dwc2 kmod-usb3 kmod-usb-dwc3 kmod-usb-dwc3-generic-plat \
 	kmod-usb-storage kmod-usb-ledtrig-usbport \
 	kmod-fs-ext4 kmod-fs-vfat \
 	kmod-mtd-rw nand-utils usbutils block-mount \
