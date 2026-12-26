@@ -5,7 +5,7 @@ new file mode 100644
 index 000000000..c2d515b5f
 --- /dev/null
 +++ b/drivers/clk/clk-zx279128s.c
-@@ -0,0 +1,761 @@
+@@ -0,0 +1,799 @@
 +// SPDX-License-Identifier: GPL-2.0-only
 +/*
 + * ZTE zx279128s clocks: the top CRM and the CRPMs of the two groups of low
@@ -22,6 +22,7 @@ index 000000000..c2d515b5f
 +#include <linux/bitfield.h>
 +#include <linux/clk.h>
 +#include <linux/clk-provider.h>
++#include <linux/delay.h>
 +#include <linux/io.h>
 +#include <linux/of.h>
 +#include <linux/of_address.h>
@@ -360,6 +361,43 @@ index 000000000..c2d515b5f
 +	if (of_clk_add_hw_provider(np, of_clk_hw_onecell_get, data))
 +		goto err;
 +
++	/*
++	 * Vendor BSP USB bring-up, reproduced once for both controllers:
++	 * deassert the USB resets in 0x4c, then enable the USB2.0 UTMI PHY
++	 * reference clock and the AHB gate in 0x08.  Mainline clock and reset
++	 * consumers drive 0x48/0x4c but never 0x08, so without this the whole
++	 * USB block reads back dead (dwc2: GSNPSID 0x00000000) on both
++	 * DWC2 @0x09000000 and DWC3 @0x09100000.
++	 *
++	 * The staged write with 1 ms settling is the vendor sequence: a single
++	 * write of the final value left the PHY unstable, high speed devices
++	 * passed the chirp handshake and then dropped mid-enumeration.
++	 */
++	writel(0x3cfff, base + 0x4c);
++
++	{
++		u32 v = readl(base + 0x08);
++
++		v |= BIT(16);
++		writel(v, base + 0x08);
++		v |= BIT(20);
++		writel(v, base + 0x08);
++		udelay(1000);
++		v |= BIT(22);
++		writel(v, base + 0x08);
++		v |= BIT(21);
++		writel(v, base + 0x08);
++		udelay(1000);
++		v |= BIT(23) | BIT(24);
++		writel(v, base + 0x08);
++		udelay(1000);
++		/* the remaining module gates the BSP leaves enabled */
++		v |= 0x1ff7ffff & ~0x01ff0000;
++		writel(v, base + 0x08);
++	}
++
++	pr_info("%pOF: USB force-on: 0x08=%08x 0x48=%08x 0x4c=%08x\n", np,
++		readl(base + 0x08), readl(base + 0x48), readl(base + 0x4c));
 +	if (zx_top_reset_init(np, base))
 +		pr_err("%pOF: failed to register the resets\n", np);
 +	return;

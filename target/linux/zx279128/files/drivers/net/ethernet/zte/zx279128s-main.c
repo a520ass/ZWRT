@@ -1559,7 +1559,7 @@ static void zx_eth_shutdown(struct platform_device *pdev)
 }
 
 static const struct of_device_id zx_eth_dt_ids[] = {
-	{ .compatible = "zte,zx279128s-gmac" },
+	{ .compatible = "zte,zx279128s-ppe" },
 	{ }
 };
 MODULE_DEVICE_TABLE(of, zx_eth_dt_ids);

@@ -344,9 +344,6 @@
 
 /* 以太网：4 个内置 GbE PHY，MDIO 地址 0xa/0xb/0xc/0xd */
 &eth0 {
-	/* SoC dtsi 里为 Z500 的三口拓扑加了这条；GM630 是四口，必须删掉，
-	 * 否则驱动会按 wan/lan1/lan2 + reg{0,1,3} 校验并拒绝 probe。 */
-	/delete-property/ zte,three-port-only;
 	interrupts = <GIC_SPI 36 IRQ_TYPE_LEVEL_HIGH>;
 	status = "okay";
 

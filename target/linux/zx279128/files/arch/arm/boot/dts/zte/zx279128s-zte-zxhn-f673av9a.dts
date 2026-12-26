@@ -263,7 +263,6 @@
 
 /* 以太网：4 个内置 GbE PHY，MDIO 0xa/0xb/0xc/0xd */
 &eth0 {
-	/delete-property/ zte,three-port-only;
 	interrupts = <GIC_SPI 36 IRQ_TYPE_LEVEL_HIGH>;
 	status = "okay";
 
