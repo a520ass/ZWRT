@@ -13,12 +13,12 @@
  * NAND 布局（原厂 kernel0/kernel1 两个 32 MiB 槽被重切，尾部三段拼成一块 UBI）：
  *   2nd-uboot   2 MiB  @0x0200000  二级 U-Boot（原 kernel0 头部 2 MiB），只读
  *   kernel     16 MiB  @0x0400000  裸 FIT(.itb)，U-Boot 侧 bootm <addr>#config-1
- *   ubiconcat0 46 MiB  @0x1400000  kernel0 剩余 14 MiB + 整个 kernel1
+ *   ubiconcat0  46 MiB  @0x1400000  kernel0 剩余 14 MiB + 整个 kernel1
  *   （others/parameter/usercfg/middleware/wlan/phoneapp 保持原厂偏移不动）
- *   ubiconcat1 150 MiB @0x6000000  原 osgi(30) + osgi1(30) + plugin_data(90)
+ *   ubiconcat1 159.375 MiB @0x6000000 原 osgi(30) + osgi1(30) + plugin_data(99.375)
  *
  * ubiconcat0 与 ubiconcat1 由根节点下的 ubi-concat（compatible = "mtd-concat"）
- * 拼成一个 196 MiB 的逻辑 MTD，里面再挂 compatible = "linux,ubi" 的 "ubi" 分区，
+ * 拼成一个 205.375 MiB 的逻辑 MTD，里面再挂 compatible = "linux,ubi" 的 "ubi" 分区，
  * 即 ubi0:rootfs（squashfs，ubiblock 挂载）+ ubi0:rootfs_data（ubifs 覆盖层）。
  * 用拼接连而不是整段连续 UBI，是为了把 parameter（paramtag 存两路 WiFi MAC）
  * 和 wlan-cal（mt76 的裸 EEPROM）留在原厂偏移上，脚本与校准链路都不用改。
@@ -46,7 +46,7 @@
 
 	chosen {
 		stdout-path = "serial0:115200n8";
-		/* kernel 是 0x400000 上的裸 FIT(.itb)；ubi 是 196 MiB 拼接设备，
+		/* kernel 是 0x400000 上的裸 FIT(.itb)；ubi 是 205.375 MiB 拼接设备，
 		 * rootfs 在它的 "rootfs" 卷里（ubi.block=0,rootfs 建 ubiblock）。 */
 		bootargs = "console=ttyAMA0,115200n8 ubi.mtd=ubi ubi.block=0,rootfs root=/dev/ubiblock0_0 rootfstype=squashfs ro";
 		/*
@@ -171,10 +171,11 @@
 	};
 
 	/*
-	 * 196 MiB 逻辑 UBI，由两段互不相邻的物理区间拼成（drivers/mtd/
+	 * 205.375 MiB 逻辑 UBI，由两段互不相邻的物理区间拼成（drivers/mtd/
 	 * mtd_of_concat.c，CONFIG_MTD_OF_CONCAT）：
 	 *   ubiconcat0  46 MiB @0x1400000（原 kernel0 尾 + kernel1）
-	 *   ubiconcat1 150 MiB @0x6000000（原 osgi + osgi1 + plugin_data）
+	 *   ubiconcat1 159.375 MiB @0x6000000（原 osgi + osgi1 + plugin_data，
+	 *               一直到 gn25l95 之前，原厂 plugin_data 尾部的 9.375 MiB 也在内）
 	 * 中间 30 MiB 原厂分区原封不动，所以不能用一整段连续 UBI 覆盖。
 	 * 原厂 zxboot 只认 kernel0/kernel1 槽，这套布局下原厂系统起不来，
 	 * 回退只能靠刷前整片备份。
@@ -191,7 +192,7 @@
 			partition@0 {
 				compatible = "linux,ubi";
 				label = "ubi";
-				reg = <0x00000000 0x0c400000>;
+				reg = <0x00000000 0x0cd60000>;
 			};
 		};
 	};
@@ -302,11 +303,12 @@
 				read-only;
 			};
 
-			/* 拼接段 2：原 osgi(30) + osgi1(30) + plugin_data(90) 合并成
-			 * 连续的 150 MiB，作 UBI 底层；原厂在这三块里的数据随之放弃 */
+			/* 拼接段 2：原 osgi(30) + osgi1(30) + plugin_data(99.375)
+			 * = 159.375 MiB 连续区间，作 UBI 底层；原厂在这三块里的数据
+			 * 随之放弃。范围到 gn25l95(0xff60000) 为止，中间不留空洞。 */
 			ubiconcat1: partition@6000000 {
 				label = "ubiconcat1";
-				reg = <0x06000000 0x09600000>;
+				reg = <0x06000000 0x09f60000>;
 			};
 
 			partition@ff60000 {

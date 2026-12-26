@@ -376,8 +376,8 @@ zte_z500_do_upgrade() {
 # ubi0:rootfs 卷（squashfs，ubiblock 挂载），overlay 是 ubi0:rootfs_data。
 # 两块板都不再有 ZTE 0x140/gen-B 头、也没有 JFFS2 内核槽，检查/刷写逻辑共用，
 # 只有 board 名和两个分区名不同（两边都叫 kernel / ubi）：
-#   GM630    kernel @0x400000  16 MiB，ubi = mtd-concat 196 MiB
-#            （ubiconcat0 46 MiB @0x1400000 + ubiconcat1 150 MiB @0x6000000）
+#   GM630    kernel @0x400000  16 MiB，ubi = mtd-concat 205.375 MiB
+#            （ubiconcat0 46 MiB @0x1400000 + ubiconcat1 159.375 MiB @0x6000000）
 #   F673AV9A kernel @0x1a00000 16 MiB，ubi @0x2a00000 213 MiB
 ZX_NAND_UBI_KERNEL_MAX=$((0x1000000))	# 两块板的 kernel 分区都是 16 MiB
 

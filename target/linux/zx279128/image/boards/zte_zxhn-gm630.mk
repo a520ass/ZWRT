@@ -8,8 +8,8 @@
 #   2nd-uboot  2 MiB  @0x0200000  二级 U-Boot，本 target 不产出、也不写它
 #   kernel    16 MiB  @0x0400000  裸 FIT(.itb)，U-Boot 侧 bootm <addr>#config-1
 #   ubiconcat0 46 MiB @0x1400000  kernel0 尾 14 MiB + 整个 kernel1
-#   ubiconcat1 150 MiB @0x6000000 原 osgi + osgi1 + plugin_data
-# 两块由 mtd-concat 拼成 196 MiB 逻辑 ubi（ubi0:rootfs + ubi0:rootfs_data），
+#   ubiconcat1 159.375 MiB @0x6000000 原 osgi + osgi1 + plugin_data(99.375)
+# 两块由 mtd-concat 拼成 205.375 MiB 逻辑 ubi（ubi0:rootfs + ubi0:rootfs_data），
 # 中间的 others/parameter/usercfg/middleware/wlan/phoneapp 保持原厂偏移不动。
 # sysupgrade 走标准 nand_do_upgrade（CI_KERNPART=kernel / CI_UBIPART=ubi）。
 
@@ -42,8 +42,8 @@ define Device/zte_zxhn-gm630
   KERNEL_INITRAMFS := kernel-bin | gzip | fit gzip $$(KDIR)/image-$$(firstword $$(DEVICE_DTS)).dtb with-initrd
   KERNEL_INITRAMFS_SUFFIX := .itb
 
-  # kernel 16 MiB @0x400000；逻辑 ubi 196 MiB = 46 + 150（196 * 1024 = 200704 KiB）
-  IMAGE_SIZE := 200704k
+  # kernel 16 MiB @0x400000；逻辑 ubi 205.375 MiB = 46 + 159.375（= 210304 KiB）
+  IMAGE_SIZE := 210304k
   PAGESIZE := 2048
   BLOCKSIZE := 128k
   UBINIZE_OPTS := -E 5
