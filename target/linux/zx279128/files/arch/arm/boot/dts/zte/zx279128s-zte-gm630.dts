@@ -418,8 +418,10 @@
  * 只在 pcie0 上声明一次；pcie1 不再声明，避免两个控制器抢同一个 GPIO。
  * 校准数据由 board.d/hotplug 脚本从原厂 JFFS2 的 wlan-fs 拷到 wlan-cal。
  */
+/* DMA 经 Cortex-A9 ACP 窗口保持一致，须与 acp@a20000 同时标记 */
 &pcie0 {
 	reset-gpios = <&gpio3 4 GPIO_ACTIVE_LOW>;
+	dma-coherent;
 	status = "okay";
 
 	wifi@0,0 {
@@ -430,12 +432,21 @@
 };
 
 &pcie1 {
+	dma-coherent;
 	status = "okay";
 
 	wifi@0,0 {
 		compatible = "mediatek,mt76";
 		reg = <0 0 0 0 0>;
 		mediatek,mtd-eeprom = <&wlan_cal_part 0x200>;
+	};
+};
+
+/* Coherent PCIe DMA，见 mach-zte/zx279128s.c 的 zx279128s_acp_init() */
+/ {
+	acp@a20000 {
+		compatible = "zte,zx279128s-acp";
+		reg = <0x00a20000 0x100>;
 	};
 };
 

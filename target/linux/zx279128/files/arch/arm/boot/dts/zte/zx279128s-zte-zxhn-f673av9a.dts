@@ -332,9 +332,12 @@
 	status = "okay";
 };
 
-/* WiFi：两张卡共用 GPIO 52（&gpio3 4）复位，只在 pcie0 上声明一次 */
+/* WiFi：两张卡共用 GPIO 52（&gpio3 4）复位，只在 pcie0 上声明一次。
+ * DMA 经 Cortex-A9 ACP 窗口（见末尾 acp@a20000）保持一致，见
+ * zx279128s_acp_init()：必须与 acp 节点同时标记 dma-coherent。 */
 &pcie0 {
 	reset-gpios = <&gpio3 4 GPIO_ACTIVE_LOW>;
+	dma-coherent;
 	status = "okay";
 
 	wifi@0,0 {
@@ -345,12 +348,24 @@
 };
 
 &pcie1 {
+	dma-coherent;
 	status = "okay";
 
 	wifi@0,0 {
 		compatible = "mediatek,mt76";
 		reg = <0 0 0 0 0>;
 		mediatek,mtd-eeprom = <&wlan_cal_part 0x200>;
+	};
+};
+
+/* Coherent PCIe DMA：原厂在 zx279128_init_machine() 打开 0x00a20000 ACP
+ * 窗口，mach-zte/zx279128s.c 的 postcore_initcall 在 pcie 控制器 probe 前
+ * 按此节点编程同一寄存器块，使 mt76 的 DMA 缓冲走 cache 一致路径，
+ * 避免非一致 DMA 在全局 L2C 锁下反复做 cache 维护卡住 MCU 固件下载。 */
+/ {
+	acp@a20000 {
+		compatible = "zte,zx279128s-acp";
+		reg = <0x00a20000 0x100>;
 	};
 };
 
