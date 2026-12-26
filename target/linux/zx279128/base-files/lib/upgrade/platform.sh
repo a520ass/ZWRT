@@ -372,122 +372,49 @@ zte_z500_do_upgrade() {
 	return 0
 }
 
-# GM630 / F673AV9A: kernel 写裸槽 + rootfs 写 ubi_data 里的 UBI 卷，
-# 走 nand_do_upgrade + CI_KERNPART/CI_UBIPART。与 Z500 的
-# kernel2/openwrt/vendor_header 三写语义无关，互不影响。
-gm630_initramfs_prepare() {
-	# When booted from the initramfs (first migration, or recovery), the
-	# ubi_data partition may still hold stock JFFS2/plugin_data or a stale
-	# UBI.  Reformat it so nand_upgrade_prepare_ubi() starts from a clean
-	# container.  On a running system (rootfs_type="ubi") leave it alone:
-	# nand_upgrade_prepare_ubi() already recreates the volumes in place.
+# --- GM630 / F673AV9A: kernel 写裸 FIT 槽 + rootfs 写同一个动态 UBI 的
+# ubi0:rootfs 卷（squashfs，ubiblock 挂载），overlay 是 ubi0:rootfs_data。
+# 两块板都不再有 ZTE 0x140/gen-B 头、也没有 JFFS2 内核槽，检查/刷写逻辑共用，
+# 只有 board 名和两个分区名不同（两边都叫 kernel / ubi）：
+#   GM630    kernel @0x400000  16 MiB，ubi @0x1400000  46 MiB
+#   F673AV9A kernel @0x1a00000 16 MiB，ubi @0x2a00000 213 MiB
+ZX_NAND_UBI_KERNEL_MAX=$((0x1000000))	# 两块板的 kernel 分区都是 16 MiB
+
+# 从 initramfs 首次刷写/恢复时，ubi 分区里可能还是原厂裸数据（GM630 的
+# kernel0 尾段 + kernel1，F673 的 kernel2/osgi1/osgi2/plugin_data）或一个旧
+# UBI，先整块 ubiformat，让 nand_upgrade_prepare_ubi() 从干净的容器开始建卷。
+# 已运行在新系统上（rootfs_type="ubi"）时不动，交给它原地重建卷。
+zx_nand_ubi_initramfs_prepare() {
+	local ubipart="$1"
+	local mtdnum
+
 	[ "$(rootfs_type)" = "tmpfs" ] || return 0
 
-	local mtdnum="$(find_mtd_index "$GM630_UBIPART")"
+	mtdnum="$(find_mtd_index "$ubipart")"
 	[ -n "$mtdnum" ] || {
-		echo "unable to find mtd partition $GM630_UBIPART"
+		echo "unable to find mtd partition $ubipart"
 		return 1
 	}
 
 	ubidetach -m "$mtdnum" 2>/dev/null || :
 	ubiformat "/dev/mtd$mtdnum" -y || {
-		echo "failed to format $GM630_UBIPART"
+		echo "failed to format $ubipart"
 		return 1
 	}
 	return 0
 }
 
-gm630_check_image() {
-	local tar_file="$1" board_dir magic fs
-
-	[ "$#" -eq 1 ] || return 1
+zx_nand_ubi_check_image() {
+	local board="$1" tar_file="$2"
+	local board_dir magic ksz fs
 
 	# Verifies the tar/CONTROL structure and that root is a known type.
-	nand_do_platform_check zte_zxhn-gm630 "$tar_file" || return 1
+	nand_do_platform_check "$board" "$tar_file" || return 1
 
 	board_dir="$(tar tf "$tar_file" | grep -m 1 '^sysupgrade-.*/$')"
 	board_dir="${board_dir%/}"
 
-	# kernel must carry the ZTE gen-B slot marker followed by a uImage
-	magic="$(tar xOf "$tar_file" "$board_dir/kernel" 2>/dev/null | \
-		dd bs=16 count=1 2>/dev/null | hexdump -v -e '16/1 "%02x"')"
-	[ "$magic" = "999999994444444455555555aaaaaaaa" ] || {
-		echo "Invalid image: kernel lacks the ZTE gen-B header"
-		return 1
-	}
-	magic="$(tar xOf "$tar_file" "$board_dir/kernel" 2>/dev/null | \
-		dd bs=1 skip=480 count=4 2>/dev/null | hexdump -v -e '4/1 "%02x"')"
-	[ "$magic" = "27051956" ] || {
-		echo "Invalid image: expected a uImage after the gen-B header"
-		return 1
-	}
-
-	# root must be a squashfs (goes into the UBI rootfs volume)
-	fs="$(identify_tar "$tar_file" cat "$board_dir/root")"
-	[ "$fs" = "squashfs" ] || {
-		echo "Invalid image: expected squashfs for the UBI rootfs volume"
-		return 1
-	}
-	return 0
-}
-
-gm630_do_upgrade() {
-	local tar_file="$1"
-
-	gm630_check_image "$tar_file" || nand_do_upgrade_failed
-	gm630_initramfs_prepare || nand_do_upgrade_failed
-
-	CI_KERNPART="$GM630_KERNPART"
-	CI_UBIPART="$GM630_UBIPART"
-	CI_ROOTPART="rootfs"
-
-	nand_do_upgrade "$tar_file"
-}
-
-
-# --- ZTE ZXHN F673AV9A (ZX27912x, 256 MiB SPI-NAND): 大分区 nand-ubi。
-# kernel 是 0x1a00000 上的裸 FIT(.itb)（U-Boot 侧 bootm <addr>#config-1，
-# 配置名由镜像里的 ITS 给出），rootfs 在 0x2a00000 起的同一个动态 UBI 里：
-# ubi0:rootfs（squashfs，ubiblock 挂载）+ ubi0:rootfs_data（ubifs 覆盖层）。
-# 原厂 kernel2/osgi1/osgi2/plugin_data 已并进这个 UBI，所以这里既没有
-# ZTE 0x140/gen-B 头，也没有 JFFS2 内核槽，走标准 nand_do_upgrade。
-F673_KERNPART="kernel"
-F673_UBIPART="ubi"
-F673_KERNEL_MAX=$((0x1000000))	# kernel 分区 16 MiB
-
-f673_initramfs_prepare() {
-	# 从 initramfs 首次刷写/恢复时，ubi 分区里可能还是原厂
-	# kernel2/osgi1/osgi2/plugin_data 的裸数据（或一个旧 UBI），先整块
-	# ubiformat，让 nand_upgrade_prepare_ubi() 从干净的容器开始建卷。
-	# 已运行在新系统上（rootfs_type="ubi"）时不动，交给它原地重建卷。
-	[ "$(rootfs_type)" = "tmpfs" ] || return 0
-
-	local mtdnum="$(find_mtd_index "$F673_UBIPART")"
-	[ -n "$mtdnum" ] || {
-		echo "unable to find mtd partition $F673_UBIPART"
-		return 1
-	}
-
-	ubidetach -m "$mtdnum" 2>/dev/null || :
-	ubiformat "/dev/mtd$mtdnum" -y || {
-		echo "failed to format $F673_UBIPART"
-		return 1
-	}
-	return 0
-}
-
-f673_check_image() {
-	local tar_file="$1" board_dir magic ksz fs
-
-	[ "$#" -eq 1 ] || return 1
-
-	# Verifies tar/CONTROL structure and that root is a known type.
-	nand_do_platform_check zte_zxhn-f673av9a "$tar_file" || return 1
-
-	board_dir="$(tar tf "$tar_file" | grep -m 1 '^sysupgrade-.*/$')"
-	board_dir="${board_dir%/}"
-
-	# kernel 必须是 FIT/ITB（0xd00dfeed 魔数），U-Boot 直接 bootm
+	# kernel 必须是 FIT/ITB（0xd00dfeed 魔数），U-Boot 直接 bootm <addr>#config-1
 	magic="$(tar xOf "$tar_file" "$board_dir/kernel" 2>/dev/null | \
 		dd bs=4 count=1 2>/dev/null | hexdump -v -e '4/1 "%02x"')"
 	[ "$magic" = "d00dfeed" ] || {
@@ -499,8 +426,8 @@ f673_check_image() {
 	case "$ksz" in
 	""|*[!0-9]*) ksz=0 ;;
 	esac
-	if [ "$ksz" -le 0 ] || [ "$ksz" -gt "$F673_KERNEL_MAX" ]; then
-		echo "Invalid image: kernel FIT is $ksz bytes, kernel partition is $F673_KERNEL_MAX"
+	if [ "$ksz" -le 0 ] || [ "$ksz" -gt "$ZX_NAND_UBI_KERNEL_MAX" ]; then
+		echo "Invalid image: kernel FIT is $ksz bytes, kernel partition is $ZX_NAND_UBI_KERNEL_MAX"
 		return 1
 	fi
 
@@ -513,19 +440,32 @@ f673_check_image() {
 	return 0
 }
 
-f673_do_upgrade() {
-	local tar_file="$1"
+zx_nand_ubi_do_upgrade() {
+	local board="$1" tar_file="$2" kernpart="$3" ubipart="$4"
 
-	f673_check_image "$tar_file" || nand_do_upgrade_failed
-	f673_initramfs_prepare || nand_do_upgrade_failed
+	zx_nand_ubi_check_image "$board" "$tar_file" || nand_do_upgrade_failed
+	zx_nand_ubi_initramfs_prepare "$ubipart" || nand_do_upgrade_failed
 
-	CI_KERNPART="$F673_KERNPART"
-	CI_UBIPART="$F673_UBIPART"
+	CI_KERNPART="$kernpart"
+	CI_UBIPART="$ubipart"
 	CI_ROOTPART="rootfs"
 
 	nand_do_upgrade "$tar_file"
 }
 
+GM630_KERNPART="kernel"
+GM630_UBIPART="ubi"
+gm630_check_image() { zx_nand_ubi_check_image zte_zxhn-gm630 "$1"; }
+gm630_do_upgrade() {
+	zx_nand_ubi_do_upgrade zte_zxhn-gm630 "$1" "$GM630_KERNPART" "$GM630_UBIPART"
+}
+
+F673_KERNPART="kernel"
+F673_UBIPART="ubi"
+f673_check_image() { zx_nand_ubi_check_image zte_zxhn-f673av9a "$1"; }
+f673_do_upgrade() {
+	zx_nand_ubi_do_upgrade zte_zxhn-f673av9a "$1" "$F673_KERNPART" "$F673_UBIPART"
+}
 zxhn_f673av9a_check_image() { f673_check_image "$1"; }
 zxhn_f673av9a_do_upgrade()  { f673_do_upgrade "$1"; }
 

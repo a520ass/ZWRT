@@ -9,6 +9,13 @@
  *
  * 本文件是 ZWRT 风格：只 include SoC 的 zx279128s.dtsi，板级只覆盖
  * memory / leds / keys / flash / ethernet-ports / pcie / usb。
+ *
+ * NAND 布局（0x200000..0x4200000 = 原厂 kernel0 + kernel1 两个 32 MiB 槽）：
+ *   2nd-uboot  2 MiB  @0x200000  二级 U-Boot（原 kernel0 头部 2 MiB）
+ *   kernel    16 MiB  @0x400000  裸 FIT(.itb)，U-Boot 侧 bootm <addr>#config-1
+ *   ubi       46 MiB  @0x1400000 kernel0 剩余 14 MiB + 整个 kernel1，动态 UBI
+ *                                （ubi0:rootfs squashfs + ubi0:rootfs_data）
+ * 即原厂"kernel0/kernel1 双槽 + ubi_data"被回收成一个 kernel 裸槽 + 一个大 UBI。
  */
 
 /dts-v1/;
@@ -33,14 +40,14 @@
 
 	chosen {
 		stdout-path = "serial0:115200n8";
-		/* rootfs 在 ubi_data 上的 "rootfs" UBI 卷里；kernel 在 kernel1 裸槽。 */
-		bootargs = "console=ttyAMA0,115200n8 ubi.mtd=ubi_data ubi.block=0,rootfs root=/dev/ubiblock0_0 rootfstype=squashfs ro";
+		/* kernel 是 0x400000 上的裸 FIT(.itb)，rootfs 在 ubi 上的 "rootfs" 卷里。 */
+		bootargs = "console=ttyAMA0,115200n8 ubi.mtd=ubi ubi.block=0,rootfs root=/dev/ubiblock0_0 rootfstype=squashfs ro";
 		/*
 		 * 原厂 U-Boot 的 bootargs 每次启动都从 configfile=zxic_pubconfig.bcb
 		 * 还原，串口下改不了；CONFIG_CMDLINE_OVERRIDE=y 时下面这行会整体
 		 * 替换内核 cmdline（903-arm-add-cmdline-override.patch）。
 		 */
-		bootargs-override = "console=ttyAMA0,115200n8 ubi.mtd=ubi_data ubi.block=0,rootfs root=/dev/ubiblock0_0 rootfstype=squashfs ro";
+		bootargs-override = "console=ttyAMA0,115200n8 ubi.mtd=ubi ubi.block=0,rootfs root=/dev/ubiblock0_0 rootfstype=squashfs ro";
 	};
 
 	memory@40000000 {
@@ -160,8 +167,8 @@
 /*
  * 并行 NAND（Denali）。注意与 SoC dtsi 里那个 disabled 的 nand0 模板相比，
  * reg 顺序是 denali_reg 在前、nand_data 在后，且要带两路中断和三个时钟；
- * 前三个分区里 kernel1(0x2200000) 是 OpenWrt 的固件槽，ubi_data(0x9c00000)
- * 放 squashfs rootfs + rootfs_data。
+ * kernel(0x400000) 是 OpenWrt 的 FIT 内核槽，ubi(0x1400000) 放 squashfs rootfs
+ * + rootfs_data；2nd-uboot(0x200000) 留给二级 U-Boot，Linux 侧只读。
  */
 &nand0 {
 	compatible = "zxic,zx-denali-nand", "denali,denali-nand-dt";
@@ -187,22 +194,34 @@
 			#address-cells = <1>;
 			#size-cells = <1>;
 
-			/* 原厂 /proc/mtd 偏移与大小，逐条照抄 */
+			/* 原厂 /proc/mtd 偏移与大小；kernel0/kernel1 已按下面注释重切 */
 			partition@0 {
 				label = "u-boot";
 				reg = <0x00000000 0x00200000>;
 				read-only;
 			};
 
+			/* 二级 U-Boot（原 kernel0 的前 2 MiB）：平时只读，升级时用
+			 * kmod-mtd-rw 解锁；与 u-boot 分区一样不参与 sysupgrade。 */
 			partition@200000 {
-				label = "kernel0";
-				reg = <0x00200000 0x02000000>;
+				label = "2nd-uboot";
+				reg = <0x00200000 0x00200000>;
+				read-only;
 			};
 
-			/* 当前启动槽（BootImageNum=0），OpenWrt 固件写这里 */
-			firmware: partition@2200000 {
-				label = "kernel1";
-				reg = <0x02200000 0x02000000>;
+			/* 裸 FIT 内核槽，16 MiB；U-Boot 侧 mtd read kernel + bootm #config-1 */
+			partition@400000 {
+				label = "kernel";
+				reg = <0x00400000 0x01000000>;
+			};
+
+			/* kernel0 剩余 14 MiB（0x1400000..0x2200000）+ 原 kernel1
+			 * （0x2200000..0x4200000，32 MiB）= 46 MiB 动态 UBI：
+			 * ubi0:rootfs（squashfs，ubiblock 挂载）+ ubi0:rootfs_data。 */
+			partition@1400000 {
+				label = "ubi";
+				reg = <0x01400000 0x02e00000>;
+				compatible = "linux,ubi";
 			};
 
 			partition@4200000 {

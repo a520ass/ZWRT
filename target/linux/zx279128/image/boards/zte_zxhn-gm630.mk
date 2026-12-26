@@ -3,18 +3,13 @@
 # ZTE ZXHN GM630（ZX279128S，512 MiB DDR3，256 MiB 并行 NAND）
 #  - 4x 内置 GbE PHY（wan/lan1..lan3，MDIO 0xa/0xb/0xc/0xd）
 #  - MT7603EN(2.4G) + MT7613AEN(5G)，共用 GPIO52 复位
-#  - kernel 在裸 NAND 槽 kernel1(0x2200000)，rootfs 在 ubi_data 的 UBI 卷
 #
-# 与 zte_zxhn-z500.mk 的差别：这里的 kernel 要套一层 ZTE gen-B 头
-# （480 字节，含 kernel 长度/CRC32，前 32 字节是槽标记 3333...dddd），
-# 由 tools/zte_kernel_image.py 生成；sysupgrade 走 tar + nand_do_upgrade，
-# 不走 Z500 那套 kernel2/openwrt/vendor_header 三写。
-
-# 480 字节 ZTE gen-B 头；--no-pad 输出紧凑镜像，不填充到 32 MiB
-define Build/zte-genb
-	python3 $(TOPDIR)/tools/zte_kernel_image.py build $@ -o $@.new --no-pad --quiet
-	mv $@.new $@
-endef
+# 镜像形态与 zte_zxhn-f673av9a.mk 一致（不再套 ZTE gen-B 头 / 写 kernel1 槽）：
+#   2nd-uboot  2 MiB  @0x200000  二级 U-Boot，本 target 不产出、也不写它
+#   kernel    16 MiB  @0x400000  裸 FIT(.itb)，U-Boot 侧 bootm <addr>#config-1
+#   ubi       46 MiB  @0x1400000 动态 UBI（ubi0:rootfs + ubi0:rootfs_data）
+# sysupgrade 走标准 nand_do_upgrade（CI_KERNPART=kernel / CI_UBIPART=ubi），
+# 原厂 kernel0/kernel1/ubi_data 三块被回收成一个 kernel 裸槽 + 一个大 UBI。
 
 ZTE_GM630_PACKAGES := \
 	kmod-mt7603 kmod-mt7615e kmod-mt7663-firmware-ap \
@@ -34,23 +29,28 @@ define Device/zte_zxhn-gm630
   KERNEL_NAME := zImage
   KERNEL_LOADADDR := 0x40008000
   KERNEL_ENTRY := 0x40008000
-  KERNEL_SIZE := 32768k
+  KERNEL_SIZE := 16384k
+  KERNEL_SUFFIX := .itb
+  # ITS 里的配置名，U-Boot 侧 bootm <addr>#config-1 对应
+  DEVICE_DTS_CONFIG := config-1
 
-  # 量产：uImage 外套 ZTE gen-B 头，写 kernel1 裸槽
-  KERNEL := kernel-bin | append-dtb | uImage none | zte-genb
-  # 冒烟：裸 uImage，tftp 到 0x44000000 后 bootm
-  KERNEL_INITRAMFS := kernel-bin | append-dtb | uImage-ramboot-zx128
-  KERNEL_INITRAMFS_SUFFIX := .uImage
+  # zImage 本身已是自解压镜像，不再套一层压缩（fit none 只做容器）
+  KERNEL := kernel-bin | fit none $$(KDIR)/image-$$(firstword $$(DEVICE_DTS)).dtb
+  # 冒烟/救砖：带 initrd 的 FIT，tftp 到 0x44000000 后 bootm <addr>#config-1
+  KERNEL_INITRAMFS := kernel-bin | gzip | fit gzip $$(KDIR)/image-$$(firstword $$(DEVICE_DTS)).dtb with-initrd
+  KERNEL_INITRAMFS_SUFFIX := .itb
 
-  # ubi_data 90 MiB（原 plugin_data）：rootfs squashfs + rootfs_data overlay
-  IMAGE_SIZE := 92160k
+  # kernel 16 MiB @0x400000；ubi 46 MiB @0x1400000（46 * 1024 = 47104 KiB）
+  IMAGE_SIZE := 47104k
   PAGESIZE := 2048
   BLOCKSIZE := 128k
   UBINIZE_OPTS := -E 5
 
   DEVICE_PACKAGES := $(ZTE_GM630_PACKAGES)
-  IMAGES := sysupgrade.tar factory.ubi
-  IMAGE/sysupgrade.tar := sysupgrade-tar | append-metadata
-  IMAGE/factory.ubi := append-ubi | check-size $$$$(IMAGE_SIZE)
+  IMAGES := sysupgrade.bin factory.ubi
+  IMAGE/sysupgrade.bin := sysupgrade-tar | append-metadata
+  # 整盘 UBI（rootfs 卷 autoresize，首次启动由 fstools 建 rootfs_data），
+  # 供 U-Boot 下 nand erase ubi + nand write 直接恢复
+  IMAGE/factory.ubi := append-ubi
 endef
 TARGET_DEVICES += zte_zxhn-gm630
