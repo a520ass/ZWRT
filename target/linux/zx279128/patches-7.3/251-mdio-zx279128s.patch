@@ -5,7 +5,7 @@ new file mode 100644
 index 000000000..062654454
 --- /dev/null
 +++ b/drivers/net/mdio/mdio-zx279128s.c
-@@ -0,0 +1,198 @@
+@@ -0,0 +1,188 @@
 +// SPDX-License-Identifier: GPL-2.0-only
 +/*
 + * ZTE zx279128s MDIO controller
@@ -125,26 +125,16 @@ index 000000000..062654454
 +
 +	if (!allow_run)
 +		return -ENODEV;
-+	if (!of_device_is_compatible(dev->of_node, "zte,zx279128s-mdio") ||
-+	    of_get_available_child_count(dev->of_node) != 3)
-+		return -EINVAL;
++	if (!of_device_is_compatible(dev->of_node, "zte,zx279128s-mdio"))
++		return -ENODEV;
 +
-+	/* No fixed-ID shortcut or discovery outside the two explicit children. */
-+	{
-+		unsigned long seen = 0;
-+
-+		for_each_available_child_of_node_scoped(dev->of_node, phy_np) {
-+			u32 address;
-+
-+			if (of_property_read_u32(phy_np, "reg", &address) ||
-+			    (address != 10 && address != 11 && address != 13) ||
-+			    test_and_set_bit(address, &seen) ||
-+			    of_find_property(phy_np, "compatible", NULL))
-+				return -EINVAL;
-+		}
-+		if (seen != (BIT(10) | BIT(11) | BIT(13)))
-+			return -EINVAL;
-+	}
++	/*
++	 * 只校验"这个 mdio 节点属于本控制器"，不再限制子节点个数与 PHY 地址：
++	 * 端口数/PHY 地址是板级事实（Z500 是 0xa/0xb/0xd 三个，GM630 与
++	 * ZXHN F673AV9A 是 0xa..0xd 四个），必须由各板 DTS 的 &mdio0 子节点
++	 * 决定，不能写死在驱动里。子节点由 devm_of_mdiobus_register() 按
++	 * reg 枚举/探测。
++	 */
 +
 +	bus = devm_mdiobus_alloc_size(dev, sizeof(*priv));
 +	if (!bus)
