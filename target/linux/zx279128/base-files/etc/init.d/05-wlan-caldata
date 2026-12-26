@@ -6,8 +6,17 @@
 # collection can never erase it (the old single-partition layout did).
 # Runs at START=05, before /sbin/kmodloader (in boot, START=10) loads the
 # mt76 modules. Idempotent: only runs when the raw area is empty.
-# Board-gated: only zte,zxhn-gm630 and zte,zxhn-f673av9a have this dual-band
-# MT7603 + MT7613/7663 card with calibration in the JFFS2 "wlan-fs" partition.
+#
+# Per-board stock wlan-fs contents:
+#   GM630:     MT7603E.bin (512B, magic 0376) + MT7613E_EEPROM.bin
+#              (1536B, magic 6376). MACs come from parameter/paramtag via
+#              hotplug.d/ieee80211/06-gm630-wifi-mac.
+#   F673AV9a:  caldata5g (1536B, magic 6376, per-unit 5G calibration) +
+#              paramtag (TAGH0201 TLV MAC table). No per-unit 2.4G "caldata"
+#              file exists: MT7603 relies on on-die efuse, so we fall back to
+#              the stock generic MT7603E_EEPROM.bin template (512B, magic
+#              0376) and patch the real per-unit MACs from paramtag into both
+#              EEPROMs at MT_EE_MAC_ADDR (0x4).
 
 START=05
 
@@ -15,21 +24,59 @@ START=05
 #   2.4G EEPROM at 0x000 (512B), 5G EEPROM at 0x200 (1536B)
 RAW_24=0x0
 RAW_5G=0x200
-SIZE_24=512
-SIZE_5G=1536
 # EEPROM magic: 2.4G starts 03 76 (0x7603), 5G starts 63 76 (0x7663)
 MAGIC_24=0376
 MAGIC_5G=6376
 
+# Stock /etc/wireless/mt7603e/MT7603E_EEPROM.bin from F673AV9a rootfs (512B).
+# Generic MediaTek calibration used only as the 2.4G fallback on F673AV9a.
+MT7603_TEMPLATE_B64="A3YLAAAMQyZgQAN2wxT/////A3bDFAAAAAAAAAAAAAAAALAHgABgf/2b/////////////yI0ACD//wABAAAAAAAAIgAAAAAAAAAAAAAA4AGAAACUQLBAySDCwsJAySDCwsIAAAAAAAAAAAAAAAAAAP///////////////////////////////////////////////////////////////8vLx8fEwMDIxMjHxMLAAAD/////////////////////////////////////////////////////////////////////////////////////AAAAAKSGhIgAAAAAAAAAAP//////////////////////////////////////////AAAAAAAAAAAAAAAAAAD/IP////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////8="
+
+# TAGH0201 parameter table: chain of 12-byte TLVs,
+#   +0 tag (u16 LE)  +2 len (6)  +4 len (6)  +6 MAC (6 bytes)
+# On F673AV9a tags 0x0100..0x0107 are LAN, WAN, 2.4G, 5G, ... (step 12).
+# $1 = tag in LE hex ("0201"=0x0102); whole paramtag hex on stdin.
+# Returns the last matching MAC (later TAGH0201 groups override earlier).
+paramtag_mac() {
+	LC_ALL=C awk -v want="$1" '
+	{
+		n = length($0)
+		for (i = 1; i + 24 <= n; i += 2) {
+			if (substr($0, i + 4, 4) == "0600" &&
+			    substr($0, i + 8, 4) == "0600" &&
+			    substr($0, i, 4) == want) {
+				m = substr($0, i + 12, 12)
+				result = ""
+				for (k = 1; k <= 11; k += 2)
+					result = result (k == 1 ? "" : ":") substr(m, k, 2)
+			}
+		}
+		if (result != "") print result
+	}'
+}
+
+valid_mac() {
+	case "$1" in
+	""|00:00:00:00:00:00|ff:ff:ff:ff:ff:ff) return 1 ;;
+	esac
+	[ $((0x${1%%:*} & 1)) -eq 0 ]
+}
+
+# Patch a 6-byte MAC at MT_EE_MAC_ADDR (0x4) in a raw EEPROM file.
+patch_mac() {
+	local file="$1" mac="$2" hex esc
+	hex=$(echo "$mac" | tr -d ':')
+	esc=$(printf '%s' "$hex" | sed 's/../\\x&/g')
+	printf "$esc" | dd of="$file" bs=1 seek=4 conv=notrunc 2>/dev/null
+}
+
 wlan_caldata() {
 	local mtd_fs mtd_cal dir=/tmp/wlan-caldata m24=$dir/MT7603E.bin m5g=$dir/MT7613E_EEPROM.bin
-	local got24 got5g board
+	local got24 got5g board mac24 mac5g phex
 
 	# Gate by machine: this migration is ONLY valid for boards whose stock
-	# JFFS2 "wlan-fs" partition holds MT7603E.bin + MT7613E_EEPROM.bin and
-	# whose DTS uses mediatek,mtd-eeprom (GM630 / F673AV9A). Running it on
-	# F653GV9 (no WiFi) or H3600/F6600P (MT7915 + firmware caldata, and
-	# UBI/jffs2 layouts) would mount/write the wrong partition. Bail out.
+	# JFFS2 "wlan-fs" holds the calibration and whose DTS uses
+	# mediatek,mtd-eeprom (GM630 / F673AV9A). Bail out on all others.
 	. /lib/functions.sh
 	board=$(board_name)
 	case "$board" in
@@ -40,7 +87,9 @@ wlan_caldata() {
 	esac
 
 	. /lib/functions/system.sh
-	mtd_fs=$(find_mtd_chardev wlan-fs)
+	# jffs2 needs the MTD *block* device on 7.3; the char device (/dev/mtdN)
+	# fails to mount with -15 (ENOTBLK). find_mtd_part returns /dev/mtdblockN.
+	mtd_fs=$(find_mtd_part wlan-fs)
 	mtd_cal=$(find_mtd_chardev wlan-cal)
 	if [ -z "$mtd_fs" ] || [ -z "$mtd_cal" ]; then
 		echo "wlan-caldata: missing wlan-fs/wlan-cal mtd partition" > /dev/kmsg
@@ -57,13 +106,32 @@ wlan_caldata() {
 	# Extract the per-unit files from the stock JFFS2 image on wlan-fs.
 	mkdir -p "$dir"
 	if ! grep -qs " $dir " /proc/mounts; then
-		mount -t jffs2 "$mtd_fs" "$dir" 2>/dev/null || {
+		mount -t jffs2 -o ro "$mtd_fs" "$dir" 2>/dev/null || {
 			echo "wlan-caldata: failed to mount $mtd_fs" > /dev/kmsg
 			return 0
 		}
 	fi
-	[ -s "$m24" ] || cp "$dir/MT7603E.bin" "$m24" 2>/dev/null
-	[ -s "$m5g" ] || cp "$dir/MT7613E_EEPROM.bin" "$m5g" 2>/dev/null
+
+	if [ "$board" = "zte,zxhn-f673av9a" ]; then
+		# 5G: stock per-unit calibration, magic 6376, ready to use as-is.
+		[ -s "$m5g" ] || cp "$dir/caldata5g" "$m5g" 2>/dev/null
+		# 2.4G: no per-unit caldata on this board, use stock generic template.
+		if [ ! -s "$m24" ]; then
+			printf '%s' "$MT7603_TEMPLATE_B64" | base64 -d > "$m24" 2>/dev/null
+		fi
+		# Patch the real per-unit MACs from wlan-fs/paramtag (tags 0x0102
+		# 2.4G, 0x0103 5G) into EEPROM+0x4 so mt76 sees them at probe time.
+		if [ -r "$dir/paramtag" ]; then
+			phex=$(hexdump -v -e '1/1 "%02x"' "$dir/paramtag")
+			mac24=$(echo "$phex" | paramtag_mac "0201")
+			mac5g=$(echo "$phex" | paramtag_mac "0301")
+			valid_mac "$mac24" && patch_mac "$m24" "$mac24"
+			valid_mac "$mac5g" && patch_mac "$m5g" "$mac5g"
+		fi
+	else
+		[ -s "$m24" ] || cp "$dir/MT7603E.bin" "$m24" 2>/dev/null
+		[ -s "$m5g" ] || cp "$dir/MT7613E_EEPROM.bin" "$m5g" 2>/dev/null
+	fi
 	umount "$dir" 2>/dev/null
 
 	if [ ! -s "$m24" ] || [ ! -s "$m5g" ]; then
