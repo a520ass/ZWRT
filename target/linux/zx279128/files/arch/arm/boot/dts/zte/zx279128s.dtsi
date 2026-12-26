@@ -412,8 +412,13 @@
 		/*
 		 * 0x9a100000 is the lsp1crpm clock/reset block, not a switch;
 		 * the MDIO register window is the 24-byte region at +0x1000.
-		 * The extra "gate" region is the lsp1crpm clock gate used by
-		 * this board's mdio driver.  Z500 PHYs are at 0xa/0xb/0xd.
+		 * The second region is that block's per-peripheral clock gate
+		 * (offset 0x04), which the mdio driver ungates itself because
+		 * this dtsi has no lsp1crpm clock controller yet (6.18 side has
+		 * one; once added, clocks can be listed here and the ungating
+		 * dropped from the driver).
+		 * PHY count / addresses come from each board's &mdio0 children
+		 * (Z500: 0xa/0xb/0xd, GM630 / ZXHN F673AV9A: 0xa..0xd).
 		 */
 		mdio0: mdio@9a101000 {
 			compatible = "zte,zx279128s-mdio";

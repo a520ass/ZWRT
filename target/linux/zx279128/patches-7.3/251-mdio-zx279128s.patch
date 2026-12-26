@@ -5,7 +5,7 @@ new file mode 100644
 index 000000000..062654454
 --- /dev/null
 +++ b/drivers/net/mdio/mdio-zx279128s.c
-@@ -0,0 +1,188 @@
+@@ -0,0 +1,186 @@
 +// SPDX-License-Identifier: GPL-2.0-only
 +/*
 + * ZTE zx279128s MDIO controller
@@ -41,10 +41,6 @@ index 000000000..062654454
 +
 +#define ZX_MDIO_POLL_US		10
 +#define ZX_MDIO_TIMEOUT_US	2000
-+
-+static bool allow_run = true;
-+module_param(allow_run, bool, 0600);
-+static atomic_t probe_attempted = ATOMIC_INIT(0);
 +
 +struct zx279128s_mdio {
 +	void __iomem *base;
@@ -123,17 +119,10 @@ index 000000000..062654454
 +	static const char * const names[] = { "pclk", "aclk", "source100m" };
 +	unsigned int i;
 +
-+	if (!allow_run)
-+		return -ENODEV;
-+	if (!of_device_is_compatible(dev->of_node, "zte,zx279128s-mdio"))
-+		return -ENODEV;
-+
 +	/*
-+	 * 只校验"这个 mdio 节点属于本控制器"，不再限制子节点个数与 PHY 地址：
-+	 * 端口数/PHY 地址是板级事实（Z500 是 0xa/0xb/0xd 三个，GM630 与
-+	 * ZXHN F673AV9A 是 0xa..0xd 四个），必须由各板 DTS 的 &mdio0 子节点
-+	 * 决定，不能写死在驱动里。子节点由 devm_of_mdiobus_register() 按
-+	 * reg 枚举/探测。
++	 * 端口数 / PHY 地址是板级事实，由各板 DTS 的 &mdio0 子节点决定
++	 * （Z500 是 0xa/0xb/0xd，GM630 与 ZXHN F673AV9A 是 0xa..0xd），
++	 * 驱动侧不做任何假设；子节点由 devm_of_mdiobus_register() 按 reg 枚举。
 +	 */
 +
 +	bus = devm_mdiobus_alloc_size(dev, sizeof(*priv));
@@ -148,17 +137,26 @@ index 000000000..062654454
 +	for (i = 0; i < ARRAY_SIZE(names); i++) {
 +		clk = devm_clk_get_enabled(dev, names[i]);
 +		if (IS_ERR(clk))
-+			return PTR_ERR(clk);
++			return dev_err_probe(dev, PTR_ERR(clk),
++					     "failed to get the %s clock\n",
++					     names[i]);
 +	}
++
++	/*
++	 * 7.3 的 dtsi 里还没有 lsp1crpm 时钟控制器节点（6.18 侧有，那边
++	 * 由它照管 0x9a100004 的 per-periph gate），所以这里直接把该 gate
++	 * 的两位打开：bit0 = 寄存器时钟，bit1 = 100M 工作时钟。
++	 * 将来补上 lsp1crpm 节点后，这两行可以并进 clocks 里去掉。
++	 */
 +	gate = devm_platform_ioremap_resource(pdev, 1);
 +	if (IS_ERR(gate))
 +		return PTR_ERR(gate);
-+	if (atomic_cmpxchg(&probe_attempted, 0, 1))
-+		return -EALREADY;
++
 +	val = readl(gate);
 +	writel(val | 3, gate);
 +	if (readl(gate) != (val | 3))
-+		return -EIO;
++		return dev_err_probe(dev, -EIO,
++				     "failed to ungate the mdio clocks\n");
 +
 +	val = readl(priv->base + ZX_MDIO_CMD);
 +	val &= ~(ZX_MDIO_CMD_START | ZX_MDIO_CMD_BIT15 | ZX_MDIO_CMD_BIT13);
