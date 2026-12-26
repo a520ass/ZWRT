@@ -10,12 +10,18 @@
  * 本文件是 ZWRT 风格：只 include SoC 的 zx279128s.dtsi，板级只覆盖
  * memory / leds / keys / flash / ethernet-ports / pcie / usb。
  *
- * NAND 布局（0x200000..0x4200000 = 原厂 kernel0 + kernel1 两个 32 MiB 槽）：
- *   2nd-uboot  2 MiB  @0x200000  二级 U-Boot（原 kernel0 头部 2 MiB）
- *   kernel    16 MiB  @0x400000  裸 FIT(.itb)，U-Boot 侧 bootm <addr>#config-1
- *   ubi       46 MiB  @0x1400000 kernel0 剩余 14 MiB + 整个 kernel1，动态 UBI
- *                                （ubi0:rootfs squashfs + ubi0:rootfs_data）
- * 即原厂"kernel0/kernel1 双槽 + ubi_data"被回收成一个 kernel 裸槽 + 一个大 UBI。
+ * NAND 布局（原厂 kernel0/kernel1 两个 32 MiB 槽被重切，尾部三段拼成一块 UBI）：
+ *   2nd-uboot   2 MiB  @0x0200000  二级 U-Boot（原 kernel0 头部 2 MiB），只读
+ *   kernel     16 MiB  @0x0400000  裸 FIT(.itb)，U-Boot 侧 bootm <addr>#config-1
+ *   ubiconcat0 46 MiB  @0x1400000  kernel0 剩余 14 MiB + 整个 kernel1
+ *   （others/parameter/usercfg/middleware/wlan/phoneapp 保持原厂偏移不动）
+ *   ubiconcat1 150 MiB @0x6000000  原 osgi(30) + osgi1(30) + plugin_data(90)
+ *
+ * ubiconcat0 与 ubiconcat1 由根节点下的 ubi-concat（compatible = "mtd-concat"）
+ * 拼成一个 196 MiB 的逻辑 MTD，里面再挂 compatible = "linux,ubi" 的 "ubi" 分区，
+ * 即 ubi0:rootfs（squashfs，ubiblock 挂载）+ ubi0:rootfs_data（ubifs 覆盖层）。
+ * 用拼接连而不是整段连续 UBI，是为了把 parameter（paramtag 存两路 WiFi MAC）
+ * 和 wlan-cal（mt76 的裸 EEPROM）留在原厂偏移上，脚本与校准链路都不用改。
  */
 
 /dts-v1/;
@@ -40,7 +46,8 @@
 
 	chosen {
 		stdout-path = "serial0:115200n8";
-		/* kernel 是 0x400000 上的裸 FIT(.itb)，rootfs 在 ubi 上的 "rootfs" 卷里。 */
+		/* kernel 是 0x400000 上的裸 FIT(.itb)；ubi 是 196 MiB 拼接设备，
+		 * rootfs 在它的 "rootfs" 卷里（ubi.block=0,rootfs 建 ubiblock）。 */
 		bootargs = "console=ttyAMA0,115200n8 ubi.mtd=ubi ubi.block=0,rootfs root=/dev/ubiblock0_0 rootfstype=squashfs ro";
 		/*
 		 * 原厂 U-Boot 的 bootargs 每次启动都从 configfile=zxic_pubconfig.bcb
@@ -162,13 +169,40 @@
 		clock-frequency = <100000000>;
 		clock-output-names = "nand_ecc_clk";
 	};
+
+	/*
+	 * 196 MiB 逻辑 UBI，由两段互不相邻的物理区间拼成（drivers/mtd/
+	 * mtd_of_concat.c，CONFIG_MTD_OF_CONCAT）：
+	 *   ubiconcat0  46 MiB @0x1400000（原 kernel0 尾 + kernel1）
+	 *   ubiconcat1 150 MiB @0x6000000（原 osgi + osgi1 + plugin_data）
+	 * 中间 30 MiB 原厂分区原封不动，所以不能用一整段连续 UBI 覆盖。
+	 * 原厂 zxboot 只认 kernel0/kernel1 槽，这套布局下原厂系统起不来，
+	 * 回退只能靠刷前整片备份。
+	 */
+	ubi-concat {
+		compatible = "mtd-concat";
+		devices = <&ubiconcat0 &ubiconcat1>;
+
+		partitions {
+			compatible = "fixed-partitions";
+			#address-cells = <1>;
+			#size-cells = <1>;
+
+			partition@0 {
+				compatible = "linux,ubi";
+				label = "ubi";
+				reg = <0x00000000 0x0c400000>;
+			};
+		};
+	};
 };
 
 /*
  * 并行 NAND（Denali）。注意与 SoC dtsi 里那个 disabled 的 nand0 模板相比，
  * reg 顺序是 denali_reg 在前、nand_data 在后，且要带两路中断和三个时钟；
- * kernel(0x400000) 是 OpenWrt 的 FIT 内核槽，ubi(0x1400000) 放 squashfs rootfs
- * + rootfs_data；2nd-uboot(0x200000) 留给二级 U-Boot，Linux 侧只读。
+ * kernel(0x400000) 是 OpenWrt 的 FIT 内核槽；2nd-uboot(0x200000) 留给二级
+ * U-Boot，Linux 侧只读；ubiconcat0(0x1400000,46M) 与 ubiconcat1(0x6000000,150M)
+ * 由根节点的 ubi-concat 拼成 196 MiB 逻辑 ubi，放 squashfs rootfs + rootfs_data。
  */
 &nand0 {
 	compatible = "zxic,zx-denali-nand", "denali,denali-nand-dt";
@@ -215,13 +249,11 @@
 				reg = <0x00400000 0x01000000>;
 			};
 
-			/* kernel0 剩余 14 MiB（0x1400000..0x2200000）+ 原 kernel1
-			 * （0x2200000..0x4200000，32 MiB）= 46 MiB 动态 UBI：
-			 * ubi0:rootfs（squashfs，ubiblock 挂载）+ ubi0:rootfs_data。 */
-			partition@1400000 {
-				label = "ubi";
+			/* 拼接段 1：kernel0 剩余 14 MiB（0x1400000..0x2200000）+
+			 * 原 kernel1（0x2200000..0x4200000，32 MiB）= 46 MiB，作 UBI 底层 */
+			ubiconcat0: partition@1400000 {
+				label = "ubiconcat0";
 				reg = <0x01400000 0x02e00000>;
-				compatible = "linux,ubi";
 			};
 
 			partition@4200000 {
@@ -270,20 +302,11 @@
 				read-only;
 			};
 
-			partition@6000000 {
-				label = "osgi";
-				reg = <0x06000000 0x01e00000>;
-			};
-
-			partition@7e00000 {
-				label = "osgi1";
-				reg = <0x07e00000 0x01e00000>;
-			};
-
-			/* 原 plugin_data 90 MiB → UBI 容器（rootfs + rootfs_data） */
-			partition@9c00000 {
-				label = "ubi_data";
-				reg = <0x09c00000 0x05a00000>;
+			/* 拼接段 2：原 osgi(30) + osgi1(30) + plugin_data(90) 合并成
+			 * 连续的 150 MiB，作 UBI 底层；原厂在这三块里的数据随之放弃 */
+			ubiconcat1: partition@6000000 {
+				label = "ubiconcat1";
+				reg = <0x06000000 0x09600000>;
 			};
 
 			partition@ff60000 {

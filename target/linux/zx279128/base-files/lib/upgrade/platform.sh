@@ -376,13 +376,15 @@ zte_z500_do_upgrade() {
 # ubi0:rootfs 卷（squashfs，ubiblock 挂载），overlay 是 ubi0:rootfs_data。
 # 两块板都不再有 ZTE 0x140/gen-B 头、也没有 JFFS2 内核槽，检查/刷写逻辑共用，
 # 只有 board 名和两个分区名不同（两边都叫 kernel / ubi）：
-#   GM630    kernel @0x400000  16 MiB，ubi @0x1400000  46 MiB
+#   GM630    kernel @0x400000  16 MiB，ubi = mtd-concat 196 MiB
+#            （ubiconcat0 46 MiB @0x1400000 + ubiconcat1 150 MiB @0x6000000）
 #   F673AV9A kernel @0x1a00000 16 MiB，ubi @0x2a00000 213 MiB
 ZX_NAND_UBI_KERNEL_MAX=$((0x1000000))	# 两块板的 kernel 分区都是 16 MiB
 
-# 从 initramfs 首次刷写/恢复时，ubi 分区里可能还是原厂裸数据（GM630 的
-# kernel0 尾段 + kernel1，F673 的 kernel2/osgi1/osgi2/plugin_data）或一个旧
-# UBI，先整块 ubiformat，让 nand_upgrade_prepare_ubi() 从干净的容器开始建卷。
+# 从 initramfs 首次刷写/恢复时，ubi（GM630 上是 mtd-concat 拼出来的逻辑设备）
+# 里可能还是原厂裸数据（GM630 的 kernel1 槽 + osgi/osgi1/plugin_data，F673 的
+# kernel2/osgi1/osgi2/plugin_data）或一个旧 UBI，先整块 ubiformat，让
+# nand_upgrade_prepare_ubi() 从干净的容器开始建卷。
 # 已运行在新系统上（rootfs_type="ubi"）时不动，交给它原地重建卷。
 zx_nand_ubi_initramfs_prepare() {
 	local ubipart="$1"
