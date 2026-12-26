@@ -1,18 +1,88 @@
 #!/bin/sh
 
+. /lib/functions.sh
+. /lib/functions/system.sh
 . /lib/functions/uci-defaults.sh
+
+# ZTE keeps the factory MAC table in the JFFS2 file "paramtag" (TAGH0201 TLV
+# chain, 12 bytes per entry: +0 tag u16LE, +2 len(6), +4 len(6), +6 MAC):
+#   tag 0x0100 = LAN, 0x0101 = WAN, 0x0102 = 2.4G, 0x0103 = 5G, ...
+# F673AV9a stores paramtag in the JFFS2 "wlan-fs" partition; GM630 stores it
+# in "parameter". These partitions are read-only in the DTS, so mount ro.
+# Use tag-based lookup rather than hardcoded offsets so both boards share one
+# implementation (their paramtag TLV chains start at different offsets).
+ZTE_PARAMTAG_DIR=/tmp/paramtag_02net
+
+# $1 = whole paramtag as lowercase hex, $2 = tag in LE hex ("0001"=0x0100).
+# Returns the last matching MAC (later TAGH0201 groups override earlier).
+zte_paramtag_mac() {
+	printf '%s\n' "$1" | LC_ALL=C awk -v want="$2" '
+	{
+		n = length($0)
+		for (i = 1; i + 24 <= n; i += 2) {
+			if (substr($0, i + 4, 4) == "0600" &&
+			    substr($0, i + 8, 4) == "0600" &&
+			    substr($0, i, 4) == want) {
+				m = substr($0, i + 12, 12)
+				result = ""
+				for (k = 1; k <= 11; k += 2)
+					result = result (k == 1 ? "" : ":") substr(m, k, 2)
+			}
+		}
+		if (result != "") print result
+	}'
+}
+
+valid_mac() {
+	case "$1" in
+	""|00:00:00:00:00:00|ff:ff:ff:ff:ff:ff) return 1 ;;
+	esac
+	[ $((0x${1%%:*} & 1)) -eq 0 ]
+}
+
+zte_setup_macs() {
+	local names="$1" name part phex lan_mac wan_mac
+
+	grep -qs " $ZTE_PARAMTAG_DIR " /proc/mounts && return 0
+	mkdir -p "$ZTE_PARAMTAG_DIR"
+	for name in $names; do
+		part=$(find_mtd_part "$name")
+		[ -n "$part" ] || continue
+		mount -t jffs2 -o ro "$part" "$ZTE_PARAMTAG_DIR" 2>/dev/null && break
+	done
+
+	if [ ! -r "$ZTE_PARAMTAG_DIR/paramtag" ]; then
+		umount "$ZTE_PARAMTAG_DIR" 2>/dev/null
+		rmdir "$ZTE_PARAMTAG_DIR" 2>/dev/null
+		return 0
+	fi
+
+	phex=$(hexdump -v -e '1/1 "%02x"' "$ZTE_PARAMTAG_DIR/paramtag")
+	lan_mac=$(zte_paramtag_mac "$phex" "0001")
+	wan_mac=$(zte_paramtag_mac "$phex" "0101")
+
+	umount "$ZTE_PARAMTAG_DIR" 2>/dev/null
+	rmdir "$ZTE_PARAMTAG_DIR" 2>/dev/null
+
+	valid_mac "$lan_mac" && ucidef_set_interface_macaddr "lan" "$lan_mac"
+	valid_mac "$wan_mac" && ucidef_set_interface_macaddr "wan" "$wan_mac"
+}
 
 board_config_update
 
-case "$(board_name)" in
+board=$(board_name)
+
+case "$board" in
 zte,zxhn-z500)
 	ucidef_set_interfaces_lan_wan "lan1 lan2" "wan"
 	;;
 zte,zxhn-gm630)
 	ucidef_set_interfaces_lan_wan "lan1 lan2 lan3" "wan"
+	zte_setup_macs "parameter"
 	;;
 zte,zxhn-f673av9a)
 	ucidef_set_interfaces_lan_wan "lan1 lan2 lan3" "wan"
+	zte_setup_macs "wlan-fs"
 	;;
 esac
 
