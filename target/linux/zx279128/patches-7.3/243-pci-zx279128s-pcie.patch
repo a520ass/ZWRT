@@ -2,7 +2,7 @@ Subject: [PATCH] PCI: dwc: add ZX279128S PCIe host controller driver
 
 --- /dev/null
 +++ b/drivers/pci/controller/dwc/pcie-zx279128s.c
-@@ -0,0 +1,248 @@
+@@ -0,0 +1,268 @@
 +// SPDX-License-Identifier: GPL-2.0-only
 +/*
 + * ZTE zx279128s PCIe host controller
@@ -43,46 +43,35 @@ Subject: [PATCH] PCI: dwc: add ZX279128S PCIe host controller driver
 +	void __iomem *ctrl;
 +	struct clk *clk;
 +	struct reset_control *rst;
-+	struct gpio_desc *perst;
 +	struct phy *phy;
++	struct gpio_desc *reset;
++	struct gpio_desc *enable;
 +};
 +
 +#define to_zx279128s_pcie(x)	container_of(x, struct zx279128s_pcie, pci)
 +
-+/* Serialize the PCIe PHY and core reset sequence across the two ports. */
++/* The board reset lines are shared by both controllers, see host_init */
 +static DEFINE_MUTEX(zx279128s_board_lock);
++static bool zx279128s_board_released;
 +
 +/* Limit the link to 2.5 GT/s and retrain it, as the vendor firmware does */
 +static void zx279128s_pcie_force_gen1(struct dw_pcie *pci)
 +{
 +	u8 cap = dw_pcie_find_capability(pci, PCI_CAP_ID_EXP);
-+	u32 val;
-+	u16 val16;
++	u16 val;
 +
 +	if (WARN_ON(!cap))
 +		return;
 +
 +	dw_pcie_dbi_ro_wr_en(pci);
 +
-+	/*
-+	 * With L0s/L1 enabled the H3600 endpoints stop responding, so do not
-+	 * advertise those states or clock power management until their wakeup
-+	 * sequence is understood.
-+	 */
-+	val = dw_pcie_readl_dbi(pci, cap + PCI_EXP_LNKCAP);
-+	val &= ~(PCI_EXP_LNKCAP_SLS | PCI_EXP_LNKCAP_ASPMS |
-+		 PCI_EXP_LNKCAP_CLKPM);
-+	val |= PCI_EXP_LNKCAP_SLS_2_5GB;
-+	dw_pcie_writel_dbi(pci, cap + PCI_EXP_LNKCAP, val);
++	val = dw_pcie_readw_dbi(pci, cap + PCI_EXP_LNKCTL2);
++	val &= ~PCI_EXP_LNKCTL2_TLS;
++	val |= PCI_EXP_LNKCTL2_TLS_2_5GT;
++	dw_pcie_writew_dbi(pci, cap + PCI_EXP_LNKCTL2, val);
 +
-+	val16 = dw_pcie_readw_dbi(pci, cap + PCI_EXP_LNKCTL2);
-+	val16 &= ~PCI_EXP_LNKCTL2_TLS;
-+	val16 |= PCI_EXP_LNKCTL2_TLS_2_5GT;
-+	dw_pcie_writew_dbi(pci, cap + PCI_EXP_LNKCTL2, val16);
-+
-+	val16 = dw_pcie_readw_dbi(pci, cap + PCI_EXP_LNKCTL);
-+	val16 &= ~(PCI_EXP_LNKCTL_ASPMC | PCI_EXP_LNKCTL_CLKREQ_EN);
-+	dw_pcie_writew_dbi(pci, cap + PCI_EXP_LNKCTL, val16 | PCI_EXP_LNKCTL_RL);
++	val = dw_pcie_readw_dbi(pci, cap + PCI_EXP_LNKCTL);
++	dw_pcie_writew_dbi(pci, cap + PCI_EXP_LNKCTL, val | PCI_EXP_LNKCTL_RL);
 +
 +	dw_pcie_dbi_ro_wr_dis(pci);
 +}
@@ -93,7 +82,38 @@ Subject: [PATCH] PCI: dwc: add ZX279128S PCIe host controller driver
 +	struct zx279128s_pcie *pcie = to_zx279128s_pcie(pci);
 +	int ret;
 +
++	/*
++	 * The board lines reset a device that can sit behind both controllers
++	 * (the MT7915 of the H3600 uses both). The first controller to start
++	 * resets and releases it; the second must not reset it again.
++	 */
 +	mutex_lock(&zx279128s_board_lock);
++	if (!zx279128s_board_released && (pcie->reset || pcie->enable)) {
++		if (pcie->reset) {
++			ret = gpiod_direction_output(pcie->reset, 1);
++			if (ret)
++				goto err_unlock;
++		}
++		if (pcie->enable) {
++			ret = gpiod_direction_output(pcie->enable, 0);
++			if (ret)
++				goto err_unlock;
++		}
++		msleep(100);
++		if (pcie->reset) {
++			ret = gpiod_set_value_cansleep(pcie->reset, 0);
++			if (ret)
++				goto err_unlock;
++		}
++		if (pcie->enable) {
++			ret = gpiod_set_value_cansleep(pcie->enable, 1);
++			if (ret)
++				goto err_unlock;
++		}
++		msleep(200);
++		zx279128s_board_released = true;
++	}
++
 +	ret = phy_init(pcie->phy);
 +	if (ret)
 +		goto err_unlock;
@@ -102,29 +122,13 @@ Subject: [PATCH] PCI: dwc: add ZX279128S PCIe host controller driver
 +	if (ret)
 +		goto err_phy_exit;
 +
-+	/*
-+	 * Pulse the endpoint PERST# line (GPIO 53 on port 0 and GPIO 55 on
-+	 * port 1 on the Z500) before training the link.  Without this the
-+	 * MT7663 keeps its MCU/firmware state across a warm reboot and the
-+	 * firmware patch semaphore stays busy.
-+	 */
-+	if (pcie->perst) {
-+		gpiod_set_value_cansleep(pcie->perst, 1);
-+		msleep(100);
-+	}
-+
 +	ret = reset_control_assert(pcie->rst);
 +	if (ret)
 +		goto err_phy_off;
-+	msleep(50);
++	fsleep(50);
 +	ret = reset_control_deassert(pcie->rst);
 +	if (ret)
 +		goto err_phy_off;
-+
-+	if (pcie->perst) {
-+		gpiod_set_value_cansleep(pcie->perst, 0);
-+		msleep(200);
-+	}
 +
 +	mutex_unlock(&zx279128s_board_lock);
 +
@@ -216,9 +220,9 @@ Subject: [PATCH] PCI: dwc: add ZX279128S PCIe host controller driver
 +		return dev_err_probe(dev, PTR_ERR(pcie->clk),
 +				     "failed to get pcie clock\n");
 +
-+	pcie->rst = devm_reset_control_get_exclusive(dev, "core");
++	pcie->rst = devm_reset_control_get_exclusive(dev, "pcie");
 +	if (IS_ERR(pcie->rst))
-+		pcie->rst = devm_reset_control_get_exclusive(dev, "pcie");
++		pcie->rst = devm_reset_control_get_exclusive(dev, "core");
 +	if (IS_ERR(pcie->rst))
 +		return dev_err_probe(dev, PTR_ERR(pcie->rst),
 +				     "failed to get pcie reset\n");
@@ -228,12 +232,28 @@ Subject: [PATCH] PCI: dwc: add ZX279128S PCIe host controller driver
 +		return dev_err_probe(dev, PTR_ERR(pcie->phy),
 +				     "failed to get pcie phy\n");
 +
-+	pcie->perst = devm_gpiod_get_optional(dev, "reset", GPIOD_OUT_HIGH);
-+	if (IS_ERR(pcie->perst))
-+		return dev_err_probe(dev, PTR_ERR(pcie->perst),
-+				     "failed to get pcie reset gpio\n");
++	/*
++	 * Optional board lines to reset and enable endpoints. If already
++	 * claimed by another controller, treat -EBUSY as already managed.
++	 */
++	pcie->reset = devm_gpiod_get_optional(dev, "reset", GPIOD_ASIS);
++	if (IS_ERR(pcie->reset)) {
++		if (PTR_ERR(pcie->reset) == -EBUSY)
++			pcie->reset = NULL;
++		else
++			return dev_err_probe(dev, PTR_ERR(pcie->reset),
++					     "failed to get the reset GPIO\n");
++	}
 +
-+	dev_dbg(dev, "entering PHY initialization\n");
++	pcie->enable = devm_gpiod_get_optional(dev, "enable", GPIOD_ASIS);
++	if (IS_ERR(pcie->enable)) {
++		if (PTR_ERR(pcie->enable) == -EBUSY)
++			pcie->enable = NULL;
++		else
++			return dev_err_probe(dev, PTR_ERR(pcie->enable),
++					     "failed to get the enable GPIO\n");
++	}
++
 +	return dw_pcie_host_init(&pcie->pci.pp);
 +}
 +
