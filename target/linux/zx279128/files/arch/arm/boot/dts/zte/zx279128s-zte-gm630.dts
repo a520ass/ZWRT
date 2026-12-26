@@ -404,7 +404,15 @@
 	};
 };
 
+/*
+ * ZTE compatible 放最前：220-serial-pl011-zx279133.patch 里注册的是
+ * OF_EARLYCON_DECLARE(zteuart, "zte,zx279133-uart", ...)，裸 earlycon
+ * 时才能从 stdout-path 命中 ZTE 寄存器映射的早console，而不是标准 PL011
+ * （DR 0x04 / FR 0x14，标准映射写进去不出字）。运行时仍由 periphid
+ * 绑到 amba-pl011 的 pl011 驱动。
+ */
 &uart0 {
+	compatible = "zte,zx279133-uart", "arm,pl011", "arm,primecell";
 	status = "okay";
 };
 
