@@ -265,6 +265,11 @@ wlan_caldata() {
 	umount "$mnt" 2>/dev/null
 	rmdir "$mnt" 2>/dev/null
 
+	# Stock caldata5g is mode 000 (and paramtag has setuid); cp propagates
+	# 000 onto $m5g. Root can still read/write it, but force sane perms on
+	# both temp copies so nothing depends on DAC quirks of a particular cp.
+	chmod 600 "$m24" "$m5g" 2>/dev/null
+
 	if [ ! -s "$m24" ] || [ ! -s "$m5g" ]; then
 		echo "wlan-caldata: calib files missing in wlan-fs partition" > /dev/kmsg
 		rm -rf "$dir"
