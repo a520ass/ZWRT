@@ -40,7 +40,9 @@ MAGIC_5G=6376
 
 # Stock /etc/wireless/mt7603e/MT7603E_EEPROM.bin from F673AV9a rootfs (512B).
 # Generic MediaTek calibration used only as the 2.4G fallback on F673AV9a.
-MT7603_TEMPLATE_B64="A3YLAAAMQyZgQAN2wxT/////A3bDFAAAAAAAAAAAAAAAALAHgABgf/2b/////////////yI0ACD//wABAAAAAAAAIgAAAAAAAAAAAAAA4AGAAACUQLBAySDCwsJAySDCwsIAAAAAAAAAAAAAAAAAAP///////////////////////////////////////////////////////////////8vLx8fEwMDIxMjHxMLAAAD/////////////////////////////////////////////////////////////////////////////////////AAAAAKSGhIgAAAAAAAAAAP//////////////////////////////////////////AAAAAAAAAAAAAAAAAAD/IP////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////8="
+# Embedded as octal escapes (\ddd) so shell-builtin printf restores the
+# 512 bytes with no external decoder and no \x hex-escape assumption.
+MT7603_TEMPLATE_OCT="\003\166\013\000\000\014\103\046\140\100\003\166\303\024\377\377\377\377\003\166\303\024\000\000\000\000\000\000\000\000\000\000\000\000\260\007\200\000\140\177\375\233\377\377\377\377\377\377\377\377\377\377\042\064\000\040\377\377\000\001\000\000\000\000\000\000\042\000\000\000\000\000\000\000\000\000\000\000\340\001\200\000\000\224\100\260\100\311\040\302\302\302\100\311\040\302\302\302\000\000\000\000\000\000\000\000\000\000\000\000\000\000\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\313\313\307\307\304\300\300\310\304\310\307\304\302\300\000\000\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\000\000\000\000\244\206\204\210\000\000\000\000\000\000\000\000\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\000\000\000\000\000\000\000\000\000\000\000\000\000\000\377\040\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377\377"
 
 # TAGH0201 parameter table: chain of 12-byte TLVs,
 #   +0 tag (u16 LE)  +2 len (6)  +4 len (6)  +6 MAC (6 bytes)
@@ -85,10 +87,14 @@ valid_mac() {
 
 # Patch a 6-byte MAC at MT_EE_MAC_ADDR (0x4) in a raw EEPROM file.
 patch_mac() {
-	local file="$1" mac="$2" hex esc
+	local file="$1" mac="$2" hex b oct=""
 	hex=$(echo "$mac" | tr -d ':')
-	esc=$(printf '%s' "$hex" | sed 's/../\\x&/g')
-	printf "$esc" | dd of="$file" bs=1 seek=4 conv=notrunc 2>/dev/null
+	while [ -n "$hex" ]; do
+		b=$((0x${hex%${hex#??}}))
+		oct="$oct\\$(printf '%03o' "$b")"
+		hex=${hex#??}
+	done
+	printf "$oct" | dd of="$file" bs=1 seek=4 conv=notrunc 2>/dev/null
 }
 
 # Set macaddr on the /etc/config/network "device" section named $1.
@@ -240,7 +246,7 @@ wlan_caldata() {
 	# Extract the per-unit files from the stock JFFS2 image on wlan-fs.
 	# Read-only mount goes to $mnt; the writable temp EEPROM copies go to a
 	# SEPARATE $dir. Never put $m24/$m5g inside the ro mount point, or the
-	# cp/base64 writes fail silently (and on GM630 would overwrite the source).
+	# cp/printf writes fail silently (and on GM630 would overwrite the source).
 	umount "$mnt" 2>/dev/null
 	rm -rf "$dir" "$mnt"
 	mkdir -p "$dir" "$mnt"
@@ -256,7 +262,7 @@ wlan_caldata() {
 		[ -s "$m5g" ] || cp "$mnt/caldata5g" "$m5g" 2>/dev/null
 		# 2.4G: no per-unit caldata on this board, use stock generic template.
 		if [ ! -s "$m24" ]; then
-			printf '%s' "$MT7603_TEMPLATE_B64" | base64 -d > "$m24" 2>/dev/null
+			printf "$MT7603_TEMPLATE_OCT" > "$m24" 2>/dev/null
 		fi
 	else
 		[ -s "$m24" ] || cp "$mnt/MT7603E.bin" "$m24" 2>/dev/null
@@ -271,7 +277,7 @@ wlan_caldata() {
 	chmod 600 "$m24" "$m5g" 2>/dev/null
 
 	if [ ! -s "$m24" ] || [ ! -s "$m5g" ]; then
-		echo "wlan-caldata: calib files missing in wlan-fs partition" > /dev/kmsg
+		echo "wlan-caldata: calib files missing (m24=$(wc -c < "$m24" 2>/dev/null) m5g=$(wc -c < "$m5g" 2>/dev/null) src=$(ls "$mnt" 2>/dev/null | tr '\n' ' '))" > /dev/kmsg
 		rm -rf "$dir"
 		return 0
 	fi
