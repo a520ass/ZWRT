@@ -5,7 +5,7 @@
  * MT7603EN(2.4G) + MT7613AEN(5G) 各挂一条 PCIe。
  *
  * 事实来源：work/gm630dump 的原厂 DTB / 串口日志 + a520ass/openwrt
- * sanechips 分支的 zx279128s-zte-gm630.dts（已上板验证）。
+ * sanechips 分支的 zx279128s-zte-zxhn-gm630.dts（已上板验证）。
  *
  * 本文件是 ZWRT 风格：只 include SoC 的 zx279128s.dtsi，板级只覆盖
  * memory / leds / keys / flash / ethernet-ports / pcie / usb。

@@ -26,7 +26,7 @@ ZTE_GM630_PACKAGES := \
 define Device/zte_zxhn-gm630
   DEVICE_VENDOR := ZTE
   DEVICE_MODEL := ZXHN GM630
-  DEVICE_DTS := zx279128s-zte-gm630
+  DEVICE_DTS := zx279128s-zte-zxhn-gm630
   SUPPORTED_DEVICES := zte,zxhn-gm630
   KERNEL_NAME := zImage
   KERNEL_LOADADDR := 0x40008000
