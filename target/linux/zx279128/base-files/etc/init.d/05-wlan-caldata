@@ -200,7 +200,8 @@ factory_macs() {
 }
 
 wlan_caldata() {
-	local mtd_fs mtd_cal dir=/tmp/wlan-caldata m24=$dir/MT7603E.bin m5g=$dir/MT7613E_EEPROM.bin
+	local mtd_fs mtd_cal mnt=/tmp/wlan-fs-mnt dir=/tmp/wlan-caldata
+	local m24=$dir/MT7603E.bin m5g=$dir/MT7613E_EEPROM.bin
 	local got24 got5g cur24 cur5g board mac24 mac5g
 
 	# Gate by machine: this migration is ONLY valid for boards whose stock
@@ -237,11 +238,14 @@ wlan_caldata() {
 	fi
 
 	# Extract the per-unit files from the stock JFFS2 image on wlan-fs.
-	# Always refresh the temp copies so a re-run picks up a fresh paramtag.
-	rm -rf "$dir"
-	mkdir -p "$dir"
-	if ! grep -qs " $dir " /proc/mounts; then
-		mount -t jffs2 -o ro "$mtd_fs" "$dir" 2>/dev/null || {
+	# Read-only mount goes to $mnt; the writable temp EEPROM copies go to a
+	# SEPARATE $dir. Never put $m24/$m5g inside the ro mount point, or the
+	# cp/base64 writes fail silently (and on GM630 would overwrite the source).
+	umount "$mnt" 2>/dev/null
+	rm -rf "$dir" "$mnt"
+	mkdir -p "$dir" "$mnt"
+	if ! grep -qs " $mnt " /proc/mounts; then
+		mount -t jffs2 -o ro "$mtd_fs" "$mnt" 2>/dev/null || {
 			echo "wlan-caldata: failed to mount $mtd_fs" > /dev/kmsg
 			return 0
 		}
@@ -249,16 +253,17 @@ wlan_caldata() {
 
 	if [ "$board" = "zte,zxhn-f673av9a" ]; then
 		# 5G: stock per-unit calibration, magic 6376, ready to use as-is.
-		[ -s "$m5g" ] || cp "$dir/caldata5g" "$m5g" 2>/dev/null
+		[ -s "$m5g" ] || cp "$mnt/caldata5g" "$m5g" 2>/dev/null
 		# 2.4G: no per-unit caldata on this board, use stock generic template.
 		if [ ! -s "$m24" ]; then
 			printf '%s' "$MT7603_TEMPLATE_B64" | base64 -d > "$m24" 2>/dev/null
 		fi
 	else
-		[ -s "$m24" ] || cp "$dir/MT7603E.bin" "$m24" 2>/dev/null
-		[ -s "$m5g" ] || cp "$dir/MT7613E_EEPROM.bin" "$m5g" 2>/dev/null
+		[ -s "$m24" ] || cp "$mnt/MT7603E.bin" "$m24" 2>/dev/null
+		[ -s "$m5g" ] || cp "$mnt/MT7613E_EEPROM.bin" "$m5g" 2>/dev/null
 	fi
-	umount "$dir" 2>/dev/null
+	umount "$mnt" 2>/dev/null
+	rmdir "$mnt" 2>/dev/null
 
 	if [ ! -s "$m24" ] || [ ! -s "$m5g" ]; then
 		echo "wlan-caldata: calib files missing in wlan-fs partition" > /dev/kmsg
