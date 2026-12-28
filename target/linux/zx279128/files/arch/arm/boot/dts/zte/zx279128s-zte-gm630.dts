@@ -427,7 +427,7 @@
 	wifi@0,0 {
 		compatible = "mediatek,mt76";
 		reg = <0 0 0 0 0>;
-		mediatek,mtd-eeprom = <&wlan_cal_part 0x0>;
+		mediatek,mtd-eeprom = <&wlan_cal_part 0x200>;
 	};
 };
 
@@ -438,7 +438,7 @@
 	wifi@0,0 {
 		compatible = "mediatek,mt76";
 		reg = <0 0 0 0 0>;
-		mediatek,mtd-eeprom = <&wlan_cal_part 0x200>;
+		mediatek,mtd-eeprom = <&wlan_cal_part 0x0>;
 	};
 };
 

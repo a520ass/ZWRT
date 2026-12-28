@@ -332,7 +332,9 @@
 	status = "okay";
 };
 
-/* WiFi：两张卡共用 GPIO 52（&gpio3 4）复位，只在 pcie0 上声明一次。
+/* WiFi：实测 pcie0(domain 0)=MT7615E 5G、pcie1(domain 1)=MT7603E 2.4G。
+ * wlan-cal 布局 0x0=2.4G(magic 0376)、0x200=5G(magic 6376)，故 eeprom 偏移
+ * 必须与之对应。两张卡共用 GPIO 52（&gpio3 4）复位，只在 pcie0 上声明一次。
  * DMA 经 Cortex-A9 ACP 窗口（见末尾 acp@a20000）保持一致，见
  * zx279128s_acp_init()：必须与 acp 节点同时标记 dma-coherent。 */
 &pcie0 {
@@ -343,7 +345,7 @@
 	wifi@0,0 {
 		compatible = "mediatek,mt76";
 		reg = <0 0 0 0 0>;
-		mediatek,mtd-eeprom = <&wlan_cal_part 0x0>;
+		mediatek,mtd-eeprom = <&wlan_cal_part 0x200>;
 	};
 };
 
@@ -354,7 +356,7 @@
 	wifi@0,0 {
 		compatible = "mediatek,mt76";
 		reg = <0 0 0 0 0>;
-		mediatek,mtd-eeprom = <&wlan_cal_part 0x200>;
+		mediatek,mtd-eeprom = <&wlan_cal_part 0x0>;
 	};
 };
 
