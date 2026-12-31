@@ -10,8 +10,8 @@
 # Idempotent on every boot: refreshes the EEPROMs and UCI LAN/WAN MACs if
 # they are missing or still carry the generic MediaTek template MAC.
 #
-# Both F673AV9a and GM630 share the same ZX279128S + MT7603E (2.4G, pcie0)
-# + MT7613E/MT7663 (5G, pcie1) hardware, the same wlan-cal EEPROM layout
+# Both F673AV9a and GM630 share the same ZX279128S + MT7603E (2.4G, pcie1)
+# + MT7613E/MT7663 (5G, pcie0) hardware, the same wlan-cal EEPROM layout
 # (0x0 = 2.4G 512B magic 0376, 0x200 = 5G 1536B magic 6376), and the same
 # TAGH0201 "paramtag" file in the read-only "parameter" partition holding
 # all four factory MACs (0x0100=LAN, 0x0101=WAN, 0x0102=2.4G, 0x0103=5G).

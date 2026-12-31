@@ -354,10 +354,15 @@
 /* WiFi：实测 pcie0(domain 0)=MT7615E 5G(0000:01:00.0)、
  * pcie1(domain 1)=MT7603E 2.4G(0001:01:00.0)，与 Carton 一致。
  * wlan-cal 布局 0x0=2.4G(magic 0376)、0x200=5G(magic 6376)，故 eeprom 偏移
- * 必须与之对应。复位线按 Carton 已验证的端口映射使用独立引脚（源自原厂
- * vid=0x67 GPIO 表 flat 55 / flat 53）：
- *   &pcie0 -> &gpio3 7 (flat 55)
- *   &pcie1 -> &gpio3 5 (flat 53)
+ * 必须与之对应。复位线按原厂 vid=0x67 GPIO 表是"按卡型"而非按端口：
+ *   MT7603 (2.4G)  -> flat 55 / &gpio3 7
+ *   MT7613 (5G)    -> flat 53 / &gpio3 5
+ * Carton 的 DTS 写成 pcie0=gpio3 7、pcie1=gpio3 5，是因为它按 pcie0=2.4G、
+ * pcie1=5G 假设；本机实测 pcie0=5G、pcie1=2.4G，所以必须对调：
+ *   &pcie0 (5G)    -> &gpio3 5
+ *   &pcie1 (2.4G)  -> &gpio3 7
+ * 否则 pcie0 拉的是 2.4G 的复位线（5G 根本没复位），随后 pcie1 probe 又拉
+ * gpio3 5 把已 probe 的 5G 再次按进复位 -> MT7663 FW_OWN 握手超时。
  * PCIe DMA 为非一致路径，由 SoC 的 zte,l2c-io-read-lock（802/803 补丁）
  * 序列化 L2C 维护与设备读，不依赖 ACP 窗口。 */
 &pcie0 {
@@ -367,7 +372,7 @@
 	/* 按 Carton 原厂时序先释放 PERST# 再上 PHY/core reset，避免 MT7663
 	 * 的 FW_OWN 握手超时（driver own failed）。 */
 	zte,deassert-perst-before-core-reset;
-	reset-gpios = <&gpio3 7 GPIO_ACTIVE_LOW>;
+	reset-gpios = <&gpio3 5 GPIO_ACTIVE_LOW>;
 	status = "okay";
 
 	/* PCI-to-PCI bridge representing bus 0 -> bus 1; mt76's OF node must be
@@ -391,7 +396,7 @@
 &pcie1 {
 	dma-ranges = <0x43000000 0 0x40000000 0x40000000 0 0x20000000>;
 	zte,deassert-perst-before-core-reset;
-	reset-gpios = <&gpio3 5 GPIO_ACTIVE_LOW>;
+	reset-gpios = <&gpio3 7 GPIO_ACTIVE_LOW>;
 	status = "okay";
 
 	pcie@0,0 {
