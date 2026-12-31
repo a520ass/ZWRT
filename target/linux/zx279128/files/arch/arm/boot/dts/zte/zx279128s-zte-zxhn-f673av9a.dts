@@ -1,0 +1,415 @@
+// SPDX-License-Identifier: GPL-2.0-only OR BSD-2-Clause
+/*
+ * ZTE ZXHN F673AV9A — ZX279128S（双 A9，1 GHz，cpuid 0x27912810），
+ * 512 MiB RAM @0x40000000，256 MiB SPI-NAND（Micron MT29F2G01ABAGDWB，
+ * id 2c 24 / oob 40B / page 2048B / erase 128KiB）挂在 spifc@94406000，
+ * 4x 内置 GbE PHY，MT7603EN(2.4G) + MT7613AEN/MT7663(5G)。
+ *
+ * 注意：与 GM630 相反，这台机的并行 Denali 控制器（nand@00d80000）原厂
+ * DTB 里就是 disabled，启动介质是 spifc 上的 SPI-NAND，所以这里只用 spifc。
+ *
+ * 事实来源：work/f673dump 的原厂 DTB（appended 7855B）/ U-Boot 串口日志 +
+ * a520ass/openwrt sanechips 分支的 zx279128s-zte-zxhn-f673av9a.dts（已上板验证）。
+ */
+
+/dts-v1/;
+
+#include <dt-bindings/gpio/gpio.h>
+#include <dt-bindings/input/input.h>
+#include <dt-bindings/leds/common.h>
+
+#include "zx279128s.dtsi"
+
+/ {
+	model = "ZTE ZXHN F673AV9A";
+	compatible = "zte,zxhn-f673av9a", "zte,zx279128s";
+
+	aliases {
+		serial0 = &uart0;
+		led-boot = &led_power;
+		led-failsafe = &led_los;
+		led-running = &led_wlan;
+		led-upgrade = &led_power;
+	};
+
+	chosen {
+		stdout-path = "serial0:115200n8";
+		/*
+		 * 大分区 nand-ubi：kernel 是 0x1a00000 上的裸 FIT（U-Boot bootm 传入
+		 * 的 dtb 就来自这个 FIT），rootfs 在 0x2a00000 起的动态 UBI 里：
+		 * ubi0:rootfs（squashfs，ubiblock 挂载）+ ubi0:rootfs_data（ubifs 覆盖层）。
+		 * 分区带 compatible = "linux,ubi"，所以不需要 ubi.mtd= 参数。
+		 */
+		bootargs = "console=ttyAMA0,115200n8 ubi.block=0,rootfs root=/dev/ubiblock0_0 rootfstype=squashfs ro";
+		/*
+		 * 原厂 U-Boot 的 bootargs 每次启动都从 configfile=zxic_pubconfig.bcb
+		 * 还原，串口下改不了；CONFIG_CMDLINE_OVERRIDE=y 时下面这行会整体
+		 * 替换内核 cmdline（903-arm-add-cmdline-override.patch）。
+		 */
+		bootargs-override = "console=ttyAMA0,115200n8 ubi.block=0,rootfs root=/dev/ubiblock0_0 rootfstype=squashfs ro";
+	};
+
+	memory@40000000 {
+		device_type = "memory";
+		reg = <0x40000000 0x20000000>;	/* 512 MiB */
+	};
+
+	/* 对齐 Carton：PCIe dma-ranges 覆盖全 512 MiB，所以把 32 MiB
+	 * shared-dma-pool 放在 DDR 高端 0x5e000000（与 Carton 默认 CMA 同址），
+	 * 经 &eth0 的 memory-region 绑定为设备专用 CMA，同时作为全局默认 CMA
+	 * 供 mt76 的 DMA 缓冲使用（两者都在 PCIe 可访问窗口内）。
+	 * 这样彻底避开 U-Boot 的 0x40000000..0x48000000 加载/FIT/DTB 保留区。 */
+	reserved-memory {
+		#address-cells = <1>;
+		#size-cells = <1>;
+		ranges;
+
+		ppe_dma: ppe-dma@5e000000 {
+			compatible = "shared-dma-pool";
+			reg = <0x5e000000 0x2000000>;	/* 32 MiB */
+			reusable;
+			linux,cma-default;
+		};
+	};
+
+	leds {
+		compatible = "gpio-leds";
+
+		led_lan1: led-lan1 {
+			label = "zxhn-f673av9a:green:lan1";
+			color = <LED_COLOR_ID_GREEN>;
+			function = LED_FUNCTION_LAN;
+			gpios = <&gpio3 8 GPIO_ACTIVE_LOW>;
+		};
+
+		led_lan2: led-lan2 {
+			label = "zxhn-f673av9a:green:lan2";
+			color = <LED_COLOR_ID_GREEN>;
+			function = LED_FUNCTION_LAN;
+			gpios = <&gpio3 9 GPIO_ACTIVE_LOW>;
+		};
+
+		led_lan3: led-lan3 {
+			label = "zxhn-f673av9a:green:lan3";
+			color = <LED_COLOR_ID_GREEN>;
+			function = LED_FUNCTION_LAN;
+			gpios = <&gpio3 10 GPIO_ACTIVE_LOW>;
+		};
+
+		led_lan4: led-lan4 {
+			label = "zxhn-f673av9a:green:lan4";
+			color = <LED_COLOR_ID_GREEN>;
+			function = LED_FUNCTION_LAN;
+			gpios = <&gpio3 11 GPIO_ACTIVE_LOW>;
+		};
+
+		led_pon: led-pon {
+			label = "zxhn-f673av9a:green:pon";
+			color = <LED_COLOR_ID_GREEN>;
+			function = LED_FUNCTION_WAN;
+			gpios = <&gpio2 9 GPIO_ACTIVE_LOW>;
+		};
+
+		led_los: led-los {
+			label = "zxhn-f673av9a:red:los";
+			color = <LED_COLOR_ID_RED>;
+			function = LED_FUNCTION_FAULT;
+			gpios = <&gpio0 8 GPIO_ACTIVE_LOW>;
+		};
+
+		led_power: led-power {
+			label = "zxhn-f673av9a:green:power";
+			color = <LED_COLOR_ID_GREEN>;
+			function = LED_FUNCTION_POWER;
+			gpios = <&gpio2 8 GPIO_ACTIVE_LOW>;
+		};
+
+		led_wlan: led-wlan {
+			label = "zxhn-f673av9a:green:wlan";
+			color = <LED_COLOR_ID_GREEN>;
+			function = LED_FUNCTION_WLAN;
+			gpios = <&gpio0 12 GPIO_ACTIVE_LOW>;
+		};
+
+		led_wps: led-wps {
+			label = "zxhn-f673av9a:green:wps";
+			color = <LED_COLOR_ID_GREEN>;
+			function = LED_FUNCTION_WPS;
+			gpios = <&gpio3 12 GPIO_ACTIVE_LOW>;
+		};
+	};
+
+	/* 同 GM630：必须 polled，IRQ 模式会 RCU lockup */
+	keys {
+		compatible = "gpio-keys-polled";
+		poll-interval = <50>;
+
+		key-reset {
+			label = "reset";
+			gpios = <&gpio0 2 GPIO_ACTIVE_LOW>;
+			linux,code = <KEY_RESTART>;
+			debounce-interval = <60>;
+		};
+
+		key-wps {
+			label = "wps";
+			gpios = <&gpio0 1 GPIO_ACTIVE_LOW>;
+			linux,code = <KEY_WPS_BUTTON>;
+			debounce-interval = <60>;
+		};
+
+		key-wlan {
+			label = "wlan";
+			gpios = <&gpio0 3 GPIO_ACTIVE_LOW>;
+			linux,code = <KEY_RFKILL>;
+			debounce-interval = <60>;
+		};
+	};
+};
+
+/* 并行 Denali：原厂就 disabled，保持关闭 */
+&nand0 {
+	status = "disabled";
+};
+
+/*
+ * SPI-NAND（256 MiB）。前半段保留原厂只读分区，后半段按 a520ass/ZWRT 的
+ * nand-ubi 大分区（参考 ZXHN F7015MV3）重新划分：
+ *   mtd0 u-boot     0x0000000..0x0200000   2 MiB  RO
+ *   mtd1 others     0x0200000..0x0600000   4 MiB  RO
+ *   mtd2 parameter  0x0600000..0x0a00000   4 MiB  RO
+ *   mtd3 wlan-fs    0x0a00000..0x0de0000   3.875 MiB
+ *   mtd4 wlan-cal   0x0de0000..0x0e00000   128 KiB
+ *   mtd5 usercfg    0x0e00000..0x1600000   8 MiB  RO
+ *   mtd6 middleware 0x1600000..0x1a00000   4 MiB  RO
+ *   mtd7 kernel     0x1a00000..0x2a00000  16 MiB  裸 FIT(.itb)
+ *   mtd8 ubi        0x2a00000..0xff00000 213 MiB  linux,ubi
+ *   mtd9 bbt_reserved 0xff00000..0x10000000 1 MiB RO（SPI-NAND BBT 区）
+ * 原厂的 kernel2/osgi1/osgi2/plugin_data 全部回收进 mtd8 这一个 UBI。
+ */
+&spifc {
+	status = "okay";
+
+	flash@0 {
+		compatible = "spi-nand";
+		reg = <0>;
+		spi-max-frequency = <50000000>;
+		spi-rx-bus-width = <2>;
+		spi-tx-bus-width = <1>;
+
+		partitions {
+			compatible = "fixed-partitions";
+			#address-cells = <1>;
+			#size-cells = <1>;
+
+			partition@0 {
+				label = "u-boot";
+				reg = <0x0000000 0x0200000>;
+				read-only;
+			};
+
+			partition@200000 {
+				label = "others";
+				reg = <0x0200000 0x0400000>;
+				read-only;
+			};
+
+			partition@600000 {
+				label = "parameter";
+				reg = <0x0600000 0x0400000>;
+				read-only;
+			};
+
+			/* wlan 分区拆开：JFFS2 段 + 独立 128 KiB 校准段 */
+			wlan_fs_part: partition@a00000 {
+				label = "wlan-fs";
+				reg = <0x0a00000 0x03e0000>;
+			};
+
+			wlan_cal_part: partition@de0000 {
+				label = "wlan-cal";
+				reg = <0x0de0000 0x0020000>;
+			};
+
+			partition@e00000 {
+				label = "usercfg";
+				reg = <0x0e00000 0x0800000>;
+			};
+
+			partition@1600000 {
+				label = "middleware";
+				reg = <0x1600000 0x0400000>;
+			};
+
+			/*
+			 * 固件区：kernel 裸 FIT（16 MiB）+ 大 UBI（213 MiB）。
+			 * 原厂 kernel1(32 MiB)/kernel2/osgi1/osgi2/plugin_data 合并。
+			 */
+			partition@1a00000 {
+				label = "kernel";
+				reg = <0x1a00000 0x01000000>;
+			};
+
+			partition@2a00000 {
+				compatible = "linux,ubi";
+				label = "ubi";
+				reg = <0x2a00000 0x0d500000>;
+			};
+
+			/* 顶部 1 MiB 是 SPI-NAND 的 BBT 区，保持只读不参与分区使用 */
+			partition@ff00000 {
+				label = "bbt_reserved";
+				reg = <0xff00000 0x00100000>;
+				read-only;
+			};
+		};
+	};
+};
+
+/* USB3 DWC3 */
+&usb0 {
+	status = "okay";
+};
+
+/* USB2 DWC2，IRQ 同样必须是 SPI 44（cputype=3） */
+&usb2 {
+	compatible = "zte,zx279127-dwc2", "snps,dwc2";
+	interrupts = <GIC_SPI 44 IRQ_TYPE_LEVEL_HIGH>;
+	dr_mode = "host";
+	status = "okay";
+};
+
+/* 以太网：4 个内置 GbE PHY，MDIO 0xa/0xb/0xc/0xd */
+&eth0 {
+	interrupts = <GIC_SPI 36 IRQ_TYPE_LEVEL_HIGH>;
+	memory-region = <&ppe_dma>;
+	status = "okay";
+
+	ethernet-ports {
+		#address-cells = <1>;
+		#size-cells = <0>;
+
+		port@0 {
+			reg = <0>;
+			label = "wan";
+			phy-mode = "internal";
+			phy-handle = <&phy10>;
+		};
+
+		port@1 {
+			reg = <1>;
+			label = "lan1";
+			phy-mode = "internal";
+			phy-handle = <&phy11>;
+		};
+
+		port@2 {
+			reg = <2>;
+			label = "lan2";
+			phy-mode = "internal";
+			phy-handle = <&phy12>;
+		};
+
+		port@3 {
+			reg = <3>;
+			label = "lan3";
+			phy-mode = "internal";
+			phy-handle = <&phy13>;
+		};
+	};
+};
+
+&mdio0 {
+	status = "okay";
+
+	phy10: ethernet-phy@a {
+		reg = <0x0a>;
+	};
+
+	phy11: ethernet-phy@b {
+		reg = <0x0b>;
+	};
+
+	phy12: ethernet-phy@c {
+		reg = <0x0c>;
+	};
+
+	phy13: ethernet-phy@d {
+		reg = <0x0d>;
+	};
+};
+
+/*
+ * ZTE compatible 放最前：220-serial-pl011-zx279133.patch 里注册的是
+ * OF_EARLYCON_DECLARE(zteuart, "zte,zx279133-uart", ...)，裸 earlycon
+ * 时才能从 stdout-path 命中 ZTE 寄存器映射的早console，而不是标准 PL011
+ * （DR 0x04 / FR 0x14，标准映射写进去不出字）。运行时仍由 periphid
+ * 绑到 amba-pl011 的 pl011 驱动。
+ */
+&uart0 {
+	compatible = "zte,zx279133-uart", "arm,pl011", "arm,primecell";
+	status = "okay";
+};
+
+/* WiFi：实测 pcie0(domain 0)=MT7615E 5G(0000:01:00.0)、
+ * pcie1(domain 1)=MT7603E 2.4G(0001:01:00.0)，与 Carton 一致。
+ * wlan-cal 布局 0x0=2.4G(magic 0376)、0x200=5G(magic 6376)，故 eeprom 偏移
+ * 必须与之对应。复位线按 Carton 已验证的端口映射使用独立引脚（源自原厂
+ * vid=0x67 GPIO 表 flat 55 / flat 53）：
+ *   &pcie0 -> &gpio3 7 (flat 55)
+ *   &pcie1 -> &gpio3 5 (flat 53)
+ * PCIe DMA 为非一致路径，由 SoC 的 zte,l2c-io-read-lock（802/803 补丁）
+ * 序列化 L2C 维护与设备读，不依赖 ACP 窗口。 */
+&pcie0 {
+	/* 仅本板覆盖 SoC 默认 128 MiB 窗口：PPE CMA 与 mt76 DMA 缓冲在
+	 * 0x5e000000，需要 PCIe IB 覆盖全 512 MiB（与 Carton 一致）。 */
+	dma-ranges = <0x43000000 0 0x40000000 0x40000000 0 0x20000000>;
+	/* 按 Carton 原厂时序先释放 PERST# 再上 PHY/core reset，避免 MT7663
+	 * 的 FW_OWN 握手超时（driver own failed）。 */
+	zte,deassert-perst-before-core-reset;
+	reset-gpios = <&gpio3 7 GPIO_ACTIVE_LOW>;
+	status = "okay";
+
+	/* PCI-to-PCI bridge representing bus 0 -> bus 1; mt76's OF node must be
+	 * a child of the bridge matching 00:00.0 so that the card at 01:00.0
+	 * inherits mediatek,mtd-eeprom (see zx279128s-zte-zxhn-z500.dts). */
+	pcie@0,0 {
+		device_type = "pci";
+		reg = <0 0 0 0 0>;
+		#address-cells = <3>;
+		#size-cells = <2>;
+		ranges;
+
+		wifi@0,0 {
+			compatible = "mediatek,mt76";
+			reg = <0 0 0 0 0>;
+			mediatek,mtd-eeprom = <&wlan_cal_part 0x200>;
+		};
+	};
+};
+
+&pcie1 {
+	dma-ranges = <0x43000000 0 0x40000000 0x40000000 0 0x20000000>;
+	zte,deassert-perst-before-core-reset;
+	reset-gpios = <&gpio3 5 GPIO_ACTIVE_LOW>;
+	status = "okay";
+
+	pcie@0,0 {
+		device_type = "pci";
+		reg = <0 0 0 0 0>;
+		#address-cells = <3>;
+		#size-cells = <2>;
+		ranges;
+
+		wifi@0,0 {
+			compatible = "mediatek,mt76";
+			reg = <0 0 0 0 0>;
+			mediatek,mtd-eeprom = <&wlan_cal_part 0x0>;
+		};
+	};
+};
+
+/* 原厂 U-Boot 不 arm TWD，Linux 侧不 probe */
+&watchdog0 {
+	status = "disabled";
+};

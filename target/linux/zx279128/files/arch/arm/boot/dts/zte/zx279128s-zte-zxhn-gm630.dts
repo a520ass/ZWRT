@@ -1,0 +1,487 @@
+// SPDX-License-Identifier: GPL-2.0-only OR BSD-2-Clause
+/*
+ * ZTE ZXHN GM630 — ZX279128S（双 A9），512 MiB DDR3 @0x40000000，
+ * 256 MiB 并行 NAND（Denali，非 SPI-NAND），4x 内置 GbE PHY，
+ * MT7603EN(2.4G) + MT7613AEN(5G) 各挂一条 PCIe。
+ *
+ * 事实来源：work/gm630dump 的原厂 DTB / 串口日志 + a520ass/openwrt
+ * sanechips 分支的 zx279128s-zte-zxhn-gm630.dts（已上板验证）。
+ *
+ * 本文件是 ZWRT 风格：只 include SoC 的 zx279128s.dtsi，板级只覆盖
+ * memory / leds / keys / flash / ethernet-ports / pcie / usb。
+ *
+ * NAND 布局（原厂 kernel0/kernel1 两个 32 MiB 槽被重切，尾部三段拼成一块 UBI）：
+ *   2nd-uboot   2 MiB  @0x0200000  二级 U-Boot（原 kernel0 头部 2 MiB），只读
+ *   kernel     16 MiB  @0x0400000  裸 FIT(.itb)，U-Boot 侧 bootm <addr>#config-1
+ *   ubiconcat0  46 MiB  @0x1400000  kernel0 剩余 14 MiB + 整个 kernel1
+ *   （others/parameter/usercfg/middleware/wlan/phoneapp 保持原厂偏移不动）
+ *   ubiconcat1 159.375 MiB @0x6000000 原 osgi(30) + osgi1(30) + plugin_data(99.375)
+ *
+ * ubiconcat0 与 ubiconcat1 由根节点下的 ubi-concat（compatible = "mtd-concat"）
+ * 拼成一个 205.375 MiB 的逻辑 MTD，里面再挂 compatible = "linux,ubi" 的 "ubi" 分区，
+ * 即 ubi0:rootfs（squashfs，ubiblock 挂载）+ ubi0:rootfs_data（ubifs 覆盖层）。
+ * 用拼接连而不是整段连续 UBI，是为了把 parameter（paramtag 存两路 WiFi MAC）
+ * 和 wlan-cal（mt76 的裸 EEPROM）留在原厂偏移上，脚本与校准链路都不用改。
+ */
+
+/dts-v1/;
+
+#include <dt-bindings/gpio/gpio.h>
+#include <dt-bindings/input/input.h>
+#include <dt-bindings/leds/common.h>
+
+#include "zx279128s.dtsi"
+
+/ {
+	model = "ZTE ZXHN GM630";
+	compatible = "zte,zxhn-gm630", "zte,zx279128s";
+
+	aliases {
+		serial0 = &uart0;
+		led-boot = &led_wps;
+		led-failsafe = &led_los;
+		led-running = &led_pon;
+		led-upgrade = &led_wps;
+	};
+
+	chosen {
+		stdout-path = "serial0:115200n8";
+		/* kernel 是 0x400000 上的裸 FIT(.itb)；ubi 是 205.375 MiB 拼接设备，
+		 * rootfs 在它的 "rootfs" 卷里（ubi.block=0,rootfs 建 ubiblock）。 */
+		bootargs = "console=ttyAMA0,115200n8 ubi.mtd=ubi ubi.block=0,rootfs root=/dev/ubiblock0_0 rootfstype=squashfs ro";
+		/*
+		 * 原厂 U-Boot 的 bootargs 每次启动都从 configfile=zxic_pubconfig.bcb
+		 * 还原，串口下改不了；CONFIG_CMDLINE_OVERRIDE=y 时下面这行会整体
+		 * 替换内核 cmdline（903-arm-add-cmdline-override.patch）。
+		 */
+		bootargs-override = "console=ttyAMA0,115200n8 ubi.mtd=ubi ubi.block=0,rootfs root=/dev/ubiblock0_0 rootfstype=squashfs ro";
+	};
+
+	memory@40000000 {
+		device_type = "memory";
+		reg = <0x40000000 0x20000000>;	/* 512 MiB */
+	};
+
+	/* 见 f673av9a.dts：对齐 Carton，PCIe dma-ranges 覆盖全 512 MiB，
+	 * 32 MiB shared-dma-pool 置于 DDR 高端 0x5e000000，经 &eth0 的
+	 * memory-region 绑定，彻底避开 U-Boot 的加载/FIT/DTB 保留区。 */
+	reserved-memory {
+		#address-cells = <1>;
+		#size-cells = <1>;
+		ranges;
+
+		ppe_dma: ppe-dma@5e000000 {
+			compatible = "shared-dma-pool";
+			reg = <0x5e000000 0x2000000>;	/* 32 MiB */
+			reusable;
+			linux,cma-default;
+		};
+	};
+
+	leds {
+		compatible = "gpio-leds";
+
+		led_lan1: led-lan1 {
+			label = "gm630:green:lan1";
+			color = <LED_COLOR_ID_GREEN>;
+			function = LED_FUNCTION_LAN;
+			gpios = <&gpio3 8 GPIO_ACTIVE_LOW>;
+		};
+
+		led_lan2: led-lan2 {
+			label = "gm630:green:lan2";
+			color = <LED_COLOR_ID_GREEN>;
+			function = LED_FUNCTION_LAN;
+			gpios = <&gpio3 9 GPIO_ACTIVE_LOW>;
+		};
+
+		led_lan3: led-lan3 {
+			label = "gm630:green:lan3";
+			color = <LED_COLOR_ID_GREEN>;
+			function = LED_FUNCTION_LAN;
+			gpios = <&gpio3 10 GPIO_ACTIVE_LOW>;
+		};
+
+		led_lan4: led-lan4 {
+			label = "gm630:green:lan4";
+			color = <LED_COLOR_ID_GREEN>;
+			function = LED_FUNCTION_LAN;
+			gpios = <&gpio3 11 GPIO_ACTIVE_LOW>;
+		};
+
+		led_pon: led-pon {
+			label = "gm630:green:pon";
+			color = <LED_COLOR_ID_GREEN>;
+			function = LED_FUNCTION_WAN;
+			gpios = <&gpio2 8 GPIO_ACTIVE_LOW>;
+		};
+
+		led_los: led-los {
+			label = "gm630:red:los";
+			color = <LED_COLOR_ID_RED>;
+			function = LED_FUNCTION_FAULT;
+			gpios = <&gpio2 9 GPIO_ACTIVE_LOW>;
+		};
+
+		led_wps: led-wps {
+			label = "gm630:green:wps";
+			color = <LED_COLOR_ID_GREEN>;
+			function = LED_FUNCTION_WPS;
+			gpios = <&gpio3 7 GPIO_ACTIVE_LOW>;
+		};
+	};
+
+	/*
+	 * 按键必须用 polled：ZX279128S 的 ZTE GPIO 控制器走 IRQ 模式按下键会
+	 * 触发 RCU lockup（已在 GM630 上实测）。
+	 * 原厂扁平编号 = bank*16 + line：61=WLAN、62=RESET、0=WPS；
+	 * 实测默认 1、按下 0，故 ACTIVE_LOW。
+	 */
+	keys {
+		compatible = "gpio-keys-polled";
+		poll-interval = <50>;
+
+		key-reset {
+			label = "reset";
+			gpios = <&gpio3 14 GPIO_ACTIVE_LOW>;	/* flat 62 */
+			linux,code = <KEY_RESTART>;
+			debounce-interval = <60>;
+		};
+
+		key-wlan {
+			label = "wlan";
+			gpios = <&gpio3 13 GPIO_ACTIVE_LOW>;	/* flat 61 */
+			linux,code = <KEY_RFKILL>;
+			debounce-interval = <60>;
+		};
+
+		key-wps {
+			label = "wps";
+			gpios = <&gpio0 0 GPIO_ACTIVE_LOW>;	/* flat 0 */
+			linux,code = <KEY_WPS_BUTTON>;
+			debounce-interval = <60>;
+		};
+	};
+
+	/* Denali DT glue 需要三个时钟；这颗 SoC 的 NAND 控制器常开、没有
+	 * clock provider，所以在这里给固定时钟（原厂 BSP 值）。 */
+	nand_wclk: nand-wclk {
+		compatible = "fixed-clock";
+		#clock-cells = <0>;
+		clock-frequency = <25000000>;
+		clock-output-names = "nand_wclk";
+	};
+
+	nand_xclk: nand-xclk {
+		compatible = "fixed-clock";
+		#clock-cells = <0>;
+		clock-frequency = <100000000>;
+		clock-output-names = "nand_xclk";
+	};
+
+	nand_ecc_clk: nand-ecc-clk {
+		compatible = "fixed-clock";
+		#clock-cells = <0>;
+		clock-frequency = <100000000>;
+		clock-output-names = "nand_ecc_clk";
+	};
+
+	/*
+	 * 205.375 MiB 逻辑 UBI，由两段互不相邻的物理区间拼成（drivers/mtd/
+	 * mtd_of_concat.c，CONFIG_MTD_OF_CONCAT）：
+	 *   ubiconcat0  46 MiB @0x1400000（原 kernel0 尾 + kernel1）
+	 *   ubiconcat1 159.375 MiB @0x6000000（原 osgi + osgi1 + plugin_data，
+	 *               一直到 gn25l95 之前，原厂 plugin_data 尾部的 9.375 MiB 也在内）
+	 * 中间 30 MiB 原厂分区原封不动，所以不能用一整段连续 UBI 覆盖。
+	 * 原厂 zxboot 只认 kernel0/kernel1 槽，这套布局下原厂系统起不来，
+	 * 回退只能靠刷前整片备份。
+	 */
+	ubi-concat {
+		compatible = "mtd-concat";
+		devices = <&ubiconcat0 &ubiconcat1>;
+
+		partitions {
+			compatible = "fixed-partitions";
+			#address-cells = <1>;
+			#size-cells = <1>;
+
+			partition@0 {
+				compatible = "linux,ubi";
+				label = "ubi";
+				reg = <0x00000000 0x0cd60000>;
+			};
+		};
+	};
+};
+
+/*
+ * 并行 NAND（Denali）。注意与 SoC dtsi 里那个 disabled 的 nand0 模板相比，
+ * reg 顺序是 denali_reg 在前、nand_data 在后，且要带两路中断和三个时钟；
+ * kernel(0x400000) 是 OpenWrt 的 FIT 内核槽；2nd-uboot(0x200000) 留给二级
+ * U-Boot，Linux 侧只读；ubiconcat0(0x1400000,46M) 与 ubiconcat1(0x6000000,150M)
+ * 由根节点的 ubi-concat 拼成 196 MiB 逻辑 ubi，放 squashfs rootfs + rootfs_data。
+ */
+&nand0 {
+	compatible = "zxic,zx-denali-nand", "denali,denali-nand-dt";
+	reg = <0x00d00000 0x00080000>,	/* denali_reg */
+	      <0x00d80000 0x07c00000>;	/* nand_data */
+	reg-names = "denali_reg", "nand_data";
+	interrupts = <GIC_SPI 20 IRQ_TYPE_LEVEL_HIGH>,
+		     <GIC_SPI 33 IRQ_TYPE_LEVEL_HIGH>;
+	clocks = <&nand_wclk>, <&nand_xclk>, <&nand_ecc_clk>;
+	clock-names = "nand", "nand_x", "ecc";
+	bbt-use-ram;
+	#address-cells = <1>;
+	#size-cells = <1>;
+	status = "okay";
+
+	nand@0 {
+		reg = <0>;	/* bank 0 */
+		#address-cells = <1>;
+		#size-cells = <1>;
+
+		partitions {
+			compatible = "fixed-partitions";
+			#address-cells = <1>;
+			#size-cells = <1>;
+
+			/* 原厂 /proc/mtd 偏移与大小；kernel0/kernel1 已按下面注释重切 */
+			partition@0 {
+				label = "u-boot";
+				reg = <0x00000000 0x00200000>;
+				read-only;
+			};
+
+			/* 二级 U-Boot（原 kernel0 的前 2 MiB）：平时只读，升级时用
+			 * kmod-mtd-rw 解锁；与 u-boot 分区一样不参与 sysupgrade。 */
+			partition@200000 {
+				label = "2nd-uboot";
+				reg = <0x00200000 0x00200000>;
+				read-only;
+			};
+
+			/* 裸 FIT 内核槽，16 MiB；U-Boot 侧 mtd read kernel + bootm #config-1 */
+			partition@400000 {
+				label = "kernel";
+				reg = <0x00400000 0x01000000>;
+			};
+
+			/* 拼接段 1：kernel0 剩余 14 MiB（0x1400000..0x2200000）+
+			 * 原 kernel1（0x2200000..0x4200000，32 MiB）= 46 MiB，作 UBI 底层 */
+			ubiconcat0: partition@1400000 {
+				label = "ubiconcat0";
+				reg = <0x01400000 0x02e00000>;
+			};
+
+			partition@4200000 {
+				label = "others";
+				reg = <0x04200000 0x00600000>;
+			};
+
+			partition@4800000 {
+				label = "parameter";
+				reg = <0x04800000 0x00400000>;
+				read-only;
+			};
+
+			partition@4c00000 {
+				label = "usercfg";
+				reg = <0x04c00000 0x00800000>;
+				read-only;
+			};
+
+			partition@5400000 {
+				label = "middleware";
+				reg = <0x05400000 0x00400000>;
+				read-only;
+			};
+
+			/* 原厂 wlan 分区拆开，JFFS2 永远擦不到裸 EEPROM */
+			wlan_fs_part: partition@5800000 {
+				label = "wlan-fs";
+				reg = <0x05800000 0x003e0000>;
+			};
+
+			wlan_cal_part: partition@5be0000 {
+				label = "wlan-cal";
+				reg = <0x05be0000 0x00020000>;
+			};
+
+			partition@5c00000 {
+				label = "phoneapp";
+				reg = <0x05c00000 0x00200000>;
+				read-only;
+			};
+
+			partition@5e00000 {
+				label = "phoneapp1";
+				reg = <0x05e00000 0x00200000>;
+				read-only;
+			};
+
+			/* 拼接段 2：原 osgi(30) + osgi1(30) + plugin_data(99.375)
+			 * = 159.375 MiB 连续区间，作 UBI 底层；原厂在这三块里的数据
+			 * 随之放弃。范围到 gn25l95(0xff60000) 为止，中间不留空洞。 */
+			ubiconcat1: partition@6000000 {
+				label = "ubiconcat1";
+				reg = <0x06000000 0x09f60000>;
+			};
+
+			partition@ff60000 {
+				label = "gn25l95";
+				reg = <0x0ff60000 0x000a0000>;
+				read-only;
+			};
+		};
+	};
+};
+
+/* 并行 NAND 是启动设备，SPI flash 控制器不用 */
+&spifc {
+	status = "disabled";
+};
+
+/* USB3 DWC3 @ 0x09100000 */
+&usb0 {
+	status = "okay";
+};
+
+/*
+ * USB2 DWC2 @ 0x09000000（前面板那个口）。IRQ 必须是 SPI 44：
+ * 原厂 DTB 列了 34/36/44/48 由 cputype 选，本 SoC cputype=3 → 44。
+ * 未设 clocks/resets：USB2 由 clk 驱动的 TOP_CRM 全局使能序列打开。
+ */
+&usb2 {
+	compatible = "zte,zx279127-dwc2", "snps,dwc2";
+	interrupts = <GIC_SPI 44 IRQ_TYPE_LEVEL_HIGH>;
+	dr_mode = "host";
+	status = "okay";
+};
+
+/* 以太网：4 个内置 GbE PHY，MDIO 地址 0xa/0xb/0xc/0xd */
+&eth0 {
+	interrupts = <GIC_SPI 36 IRQ_TYPE_LEVEL_HIGH>;
+	memory-region = <&ppe_dma>;
+	status = "okay";
+
+	ethernet-ports {
+		#address-cells = <1>;
+		#size-cells = <0>;
+
+		port@0 {
+			reg = <0>;
+			label = "wan";
+			phy-mode = "internal";
+			phy-handle = <&phy10>;
+		};
+
+		port@1 {
+			reg = <1>;
+			label = "lan1";
+			phy-mode = "internal";
+			phy-handle = <&phy11>;
+		};
+
+		port@2 {
+			reg = <2>;
+			label = "lan2";
+			phy-mode = "internal";
+			phy-handle = <&phy12>;
+		};
+
+		port@3 {
+			reg = <3>;
+			label = "lan3";
+			phy-mode = "internal";
+			phy-handle = <&phy13>;
+		};
+	};
+};
+
+&mdio0 {
+	status = "okay";
+
+	phy10: ethernet-phy@a {
+		reg = <0x0a>;
+	};
+
+	phy11: ethernet-phy@b {
+		reg = <0x0b>;
+	};
+
+	phy12: ethernet-phy@c {
+		reg = <0x0c>;
+	};
+
+	phy13: ethernet-phy@d {
+		reg = <0x0d>;
+	};
+};
+
+/*
+ * ZTE compatible 放最前：220-serial-pl011-zx279133.patch 里注册的是
+ * OF_EARLYCON_DECLARE(zteuart, "zte,zx279133-uart", ...)，裸 earlycon
+ * 时才能从 stdout-path 命中 ZTE 寄存器映射的早console，而不是标准 PL011
+ * （DR 0x04 / FR 0x14，标准映射写进去不出字）。运行时仍由 periphid
+ * 绑到 amba-pl011 的 pl011 驱动。
+ */
+&uart0 {
+	compatible = "zte,zx279133-uart", "arm,pl011", "arm,primecell";
+	status = "okay";
+};
+
+/*
+ * WiFi：两张卡共用一根全局复位，原厂是 GPIO 52（&gpio3 4，低有效），
+ * 只在 pcie0 上声明一次；pcie1 不再声明，避免两个控制器抢同一个 GPIO。
+ * 校准数据由 board.d/hotplug 脚本从原厂 JFFS2 的 wlan-fs 拷到 wlan-cal。
+ */
+/* PCIe DMA 为非一致路径，由 SoC 的 zte,l2c-io-read-lock（802/803 补丁）
+ * 序列化 L2C 维护与设备读，不依赖 ACP 窗口。 */
+&pcie0 {
+	/* 仅本板覆盖 SoC 默认 128 MiB 窗口：PPE CMA 与 mt76 DMA 缓冲在
+	 * 0x5e000000，需要 PCIe IB 覆盖全 512 MiB（与 Carton 一致）。 */
+	dma-ranges = <0x43000000 0 0x40000000 0x40000000 0 0x20000000>;
+	reset-gpios = <&gpio3 4 GPIO_ACTIVE_LOW>;
+	status = "okay";
+
+	/* PCI-to-PCI bridge representing bus 0 -> bus 1; mt76's OF node must be
+	 * a child of the bridge matching 00:00.0 so that the card at 01:00.0
+	 * inherits mediatek,mtd-eeprom (see zx279128s-zte-zxhn-z500.dts). */
+	pcie@0,0 {
+		device_type = "pci";
+		reg = <0 0 0 0 0>;
+		#address-cells = <3>;
+		#size-cells = <2>;
+		ranges;
+
+		wifi@0,0 {
+			compatible = "mediatek,mt76";
+			reg = <0 0 0 0 0>;
+			mediatek,mtd-eeprom = <&wlan_cal_part 0x200>;
+		};
+	};
+};
+
+&pcie1 {
+	dma-ranges = <0x43000000 0 0x40000000 0x40000000 0 0x20000000>;
+	status = "okay";
+
+	pcie@0,0 {
+		device_type = "pci";
+		reg = <0 0 0 0 0>;
+		#address-cells = <3>;
+		#size-cells = <2>;
+		ranges;
+
+		wifi@0,0 {
+			compatible = "mediatek,mt76";
+			reg = <0 0 0 0 0>;
+			mediatek,mtd-eeprom = <&wlan_cal_part 0x0>;
+		};
+	};
+};
+
+/* 原厂 U-Boot 不开 TWD，Linux 侧也不要 probe，免得自己把自己重启 */
+&watchdog0 {
+	status = "disabled";
+};

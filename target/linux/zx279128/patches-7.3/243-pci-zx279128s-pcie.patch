@@ -2,7 +2,7 @@ Subject: [PATCH] PCI: dwc: add ZX279128S PCIe host controller driver
 
 --- /dev/null
 +++ b/drivers/pci/controller/dwc/pcie-zx279128s.c
-@@ -0,0 +1,248 @@
+@@ -0,0 +1,285 @@
 +// SPDX-License-Identifier: GPL-2.0-only
 +/*
 + * ZTE zx279128s PCIe host controller
@@ -44,6 +44,7 @@ Subject: [PATCH] PCI: dwc: add ZX279128S PCIe host controller driver
 +	struct clk *clk;
 +	struct reset_control *rst;
 +	struct gpio_desc *perst;
++	bool deassert_perst_before_core_reset;
 +	struct phy *phy;
 +};
 +
@@ -94,36 +95,68 @@ Subject: [PATCH] PCI: dwc: add ZX279128S PCIe host controller driver
 +	int ret;
 +
 +	mutex_lock(&zx279128s_board_lock);
-+	ret = phy_init(pcie->phy);
-+	if (ret)
-+		goto err_unlock;
 +
-+	ret = phy_power_on(pcie->phy);
-+	if (ret)
-+		goto err_phy_exit;
++	if (pcie->deassert_perst_before_core_reset) {
++		/*
++		 * Vendor firmware sequence: release the endpoint from PERST#
++		 * before PHY bring-up and the core reset.  The MT7663 MCU needs
++		 * to be ready before link training starts, otherwise FW_OWN is
++		 * never handed back to the driver ("driver own failed").
++		 */
++		if (pcie->perst) {
++			gpiod_set_value_cansleep(pcie->perst, 1);
++			msleep(100);
++			gpiod_set_value_cansleep(pcie->perst, 0);
++			msleep(200);
++		}
 +
-+	/*
-+	 * Pulse the endpoint PERST# line (GPIO 53 on port 0 and GPIO 55 on
-+	 * port 1 on the Z500) before training the link.  Without this the
-+	 * MT7663 keeps its MCU/firmware state across a warm reboot and the
-+	 * firmware patch semaphore stays busy.
-+	 */
-+	if (pcie->perst) {
-+		gpiod_set_value_cansleep(pcie->perst, 1);
-+		msleep(100);
-+	}
++		ret = phy_init(pcie->phy);
++		if (ret)
++			goto err_unlock;
 +
-+	ret = reset_control_assert(pcie->rst);
-+	if (ret)
-+		goto err_phy_off;
-+	msleep(50);
-+	ret = reset_control_deassert(pcie->rst);
-+	if (ret)
-+		goto err_phy_off;
++		ret = phy_power_on(pcie->phy);
++		if (ret)
++			goto err_phy_exit;
 +
-+	if (pcie->perst) {
-+		gpiod_set_value_cansleep(pcie->perst, 0);
-+		msleep(200);
++		ret = reset_control_assert(pcie->rst);
++		if (ret)
++			goto err_phy_off;
++		fsleep(50);
++		ret = reset_control_deassert(pcie->rst);
++		if (ret)
++			goto err_phy_off;
++	} else {
++		ret = phy_init(pcie->phy);
++		if (ret)
++			goto err_unlock;
++
++		ret = phy_power_on(pcie->phy);
++		if (ret)
++			goto err_phy_exit;
++
++		/*
++		 * Pulse the endpoint PERST# line (GPIO 53 on port 0 and GPIO 55 on
++		 * port 1 on the Z500) before training the link.  Without this the
++		 * MT7663 keeps its MCU/firmware state across a warm reboot and the
++		 * firmware patch semaphore stays busy.
++		 */
++		if (pcie->perst) {
++			gpiod_set_value_cansleep(pcie->perst, 1);
++			msleep(100);
++		}
++
++		ret = reset_control_assert(pcie->rst);
++		if (ret)
++			goto err_phy_off;
++		msleep(50);
++		ret = reset_control_deassert(pcie->rst);
++		if (ret)
++			goto err_phy_off;
++
++		if (pcie->perst) {
++			gpiod_set_value_cansleep(pcie->perst, 0);
++			msleep(200);
++		}
 +	}
 +
 +	mutex_unlock(&zx279128s_board_lock);
@@ -232,6 +265,10 @@ Subject: [PATCH] PCI: dwc: add ZX279128S PCIe host controller driver
 +	if (IS_ERR(pcie->perst))
 +		return dev_err_probe(dev, PTR_ERR(pcie->perst),
 +				     "failed to get pcie reset gpio\n");
++
++	pcie->deassert_perst_before_core_reset =
++		of_property_read_bool(dev->of_node,
++				      "zte,deassert-perst-before-core-reset");
 +
 +	dev_dbg(dev, "entering PHY initialization\n");
 +	return dw_pcie_host_init(&pcie->pci.pp);

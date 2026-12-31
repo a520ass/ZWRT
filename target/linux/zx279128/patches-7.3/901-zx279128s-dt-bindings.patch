@@ -547,7 +547,7 @@ Subject: [PATCH] zte: add ZX279128S devicetree bindings
 
 --- /dev/null
 +++ b/Documentation/devicetree/bindings/pci/zte,zx279128s-pcie.yaml
-@@ -0,0 +1,181 @@
+@@ -0,0 +1,189 @@
 +# SPDX-License-Identifier: (GPL-2.0-only OR BSD-2-Clause)
 +%YAML 1.2
 +---
@@ -635,6 +635,14 @@ Subject: [PATCH] zte: add ZX279128S devicetree bindings
 +
 +  phy-names:
 +    const: pcie
++
++  reset-gpios:
++    maxItems: 1
++    description: Optional PERST# line for the endpoint behind this port
++
++  zte,deassert-perst-before-core-reset:
++    type: boolean
++    description: Release PERST# before PHY bring-up and the PCIe core reset
 +
 +  pinctrl-names:
 +    const: default

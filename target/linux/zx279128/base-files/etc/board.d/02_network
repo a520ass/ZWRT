@@ -2,11 +2,23 @@
 
 . /lib/functions/uci-defaults.sh
 
+# Factory LAN/WAN MACs are set at boot (START=05) by
+# init.d/05-wlan-caldata::factory_macs, which reads paramtag from the JFFS2
+# wlan-fs/parameter partition after devtmpfs and jffs2 are fully up. Doing it
+# here in board.d (preinit) would be a one-shot, silent-on-failure operation
+# and would not refresh a /etc/config/network kept across sysupgrade.
+
 board_config_update
 
 case "$(board_name)" in
 zte,zxhn-z500)
 	ucidef_set_interfaces_lan_wan "lan1 lan2" "wan"
+	;;
+zte,zxhn-gm630)
+	ucidef_set_interfaces_lan_wan "lan1 lan2 lan3" "wan"
+	;;
+zte,zxhn-f673av9a)
+	ucidef_set_interfaces_lan_wan "lan1 lan2 lan3" "wan"
 	;;
 esac
 

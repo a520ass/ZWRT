@@ -4,7 +4,7 @@ PART_NAME=firmware
 REQUIRE_IMAGE_METADATA=1
 # stage2 switches to a RAM rootfs before running platform_check_image() and
 # platform_do_upgrade(); copy the helpers not present in the default RAMFS list.
-RAMFS_COPY_BIN="sha256sum mktemp head nanddump"
+RAMFS_COPY_BIN="sha256sum mktemp head nanddump flash_erase nandwrite ubidetach ubiattach ubiformat"
 
 #   - ZTE ZXHN Z500 (zte,zxhn-z500): single sysupgrade tar carrying the raw
 #     mtd8 kernel2 payload, mtd9 openwrt squashfs and mtd13 vendor_header;
@@ -372,12 +372,117 @@ zte_z500_do_upgrade() {
 	return 0
 }
 
+# --- GM630 / F673AV9A: kernel 写裸 FIT 槽 + rootfs 写同一个动态 UBI 的
+# ubi0:rootfs 卷（squashfs，ubiblock 挂载），overlay 是 ubi0:rootfs_data。
+# 两块板都不再有 ZTE 0x140/gen-B 头、也没有 JFFS2 内核槽，检查/刷写逻辑共用，
+# 只有 board 名和两个分区名不同（两边都叫 kernel / ubi）：
+#   GM630    kernel @0x400000  16 MiB，ubi = mtd-concat 205.375 MiB
+#            （ubiconcat0 46 MiB @0x1400000 + ubiconcat1 159.375 MiB @0x6000000）
+#   F673AV9A kernel @0x1a00000 16 MiB，ubi @0x2a00000 213 MiB
+ZX_NAND_UBI_KERNEL_MAX=$((0x1000000))	# 两块板的 kernel 分区都是 16 MiB
+
+# 从 initramfs 首次刷写/恢复时，ubi（GM630 上是 mtd-concat 拼出来的逻辑设备）
+# 里可能还是原厂裸数据（GM630 的 kernel1 槽 + osgi/osgi1/plugin_data，F673 的
+# kernel2/osgi1/osgi2/plugin_data）或一个旧 UBI，先整块 ubiformat，让
+# nand_upgrade_prepare_ubi() 从干净的容器开始建卷。
+# 已运行在新系统上（rootfs_type="ubi"）时不动，交给它原地重建卷。
+zx_nand_ubi_initramfs_prepare() {
+	local ubipart="$1"
+	local mtdnum
+
+	[ "$(rootfs_type)" = "tmpfs" ] || return 0
+
+	mtdnum="$(find_mtd_index "$ubipart")"
+	[ -n "$mtdnum" ] || {
+		echo "unable to find mtd partition $ubipart"
+		return 1
+	}
+
+	ubidetach -m "$mtdnum" 2>/dev/null || :
+	ubiformat "/dev/mtd$mtdnum" -y || {
+		echo "failed to format $ubipart"
+		return 1
+	}
+	return 0
+}
+
+zx_nand_ubi_check_image() {
+	local board="$1" tar_file="$2"
+	local board_dir magic ksz fs
+
+	# Verifies the tar/CONTROL structure and that root is a known type.
+	nand_do_platform_check "$board" "$tar_file" || return 1
+
+	board_dir="$(tar tf "$tar_file" | grep -m 1 '^sysupgrade-.*/$')"
+	board_dir="${board_dir%/}"
+
+	# kernel 必须是 FIT/ITB（0xd00dfeed 魔数），U-Boot 直接 bootm <addr>#config-1
+	magic="$(tar xOf "$tar_file" "$board_dir/kernel" 2>/dev/null | \
+		dd bs=4 count=1 2>/dev/null | hexdump -v -e '4/1 "%02x"')"
+	[ "$magic" = "d00dfeed" ] || {
+		echo "Invalid image: kernel is not a FIT (.itb)"
+		return 1
+	}
+
+	ksz="$( (tar xOf "$tar_file" "$board_dir/kernel" 2>/dev/null | wc -c) 2>/dev/null )"
+	case "$ksz" in
+	""|*[!0-9]*) ksz=0 ;;
+	esac
+	if [ "$ksz" -le 0 ] || [ "$ksz" -gt "$ZX_NAND_UBI_KERNEL_MAX" ]; then
+		echo "Invalid image: kernel FIT is $ksz bytes, kernel partition is $ZX_NAND_UBI_KERNEL_MAX"
+		return 1
+	fi
+
+	# root 必须是 squashfs（写进 UBI 的 rootfs 卷）
+	fs="$(identify_tar "$tar_file" cat "$board_dir/root")"
+	[ "$fs" = "squashfs" ] || {
+		echo "Invalid image: expected squashfs for the UBI rootfs volume"
+		return 1
+	}
+	return 0
+}
+
+zx_nand_ubi_do_upgrade() {
+	local board="$1" tar_file="$2" kernpart="$3" ubipart="$4"
+
+	zx_nand_ubi_check_image "$board" "$tar_file" || nand_do_upgrade_failed
+	zx_nand_ubi_initramfs_prepare "$ubipart" || nand_do_upgrade_failed
+
+	CI_KERNPART="$kernpart"
+	CI_UBIPART="$ubipart"
+	CI_ROOTPART="rootfs"
+
+	nand_do_upgrade "$tar_file"
+}
+
+GM630_KERNPART="kernel"
+GM630_UBIPART="ubi"
+gm630_check_image() { zx_nand_ubi_check_image zte_zxhn-gm630 "$1"; }
+gm630_do_upgrade() {
+	zx_nand_ubi_do_upgrade zte_zxhn-gm630 "$1" "$GM630_KERNPART" "$GM630_UBIPART"
+}
+
+F673_KERNPART="kernel"
+F673_UBIPART="ubi"
+f673_check_image() { zx_nand_ubi_check_image zte_zxhn-f673av9a "$1"; }
+f673_do_upgrade() {
+	zx_nand_ubi_do_upgrade zte_zxhn-f673av9a "$1" "$F673_KERNPART" "$F673_UBIPART"
+}
+zxhn_f673av9a_check_image() { f673_check_image "$1"; }
+zxhn_f673av9a_do_upgrade()  { f673_do_upgrade "$1"; }
+
 platform_check_image() {
 	[ "$#" -gt 1 ] && return 1
 
 	case "$(board_name)" in
 	zte,zxhn-z500)
 		zte_z500_check_image "$1"
+		;;
+	zte,zxhn-gm630)
+		gm630_check_image "$1"
+		;;
+	zte,zxhn-f673av9a)
+		zxhn_f673av9a_check_image "$1"
 		;;
 	*)
 		v "Unsupported zx279128 board: $(board_name)"
@@ -392,6 +497,12 @@ platform_do_upgrade() {
 		# Returns only if flash was not touched; on mid-write failure
 		# zte_z500_hold pauses instead of letting stage2 reboot.
 		zte_z500_do_upgrade "$1"
+		;;
+	zte,zxhn-gm630)
+		gm630_do_upgrade "$1"
+		;;
+	zte,zxhn-f673av9a)
+		zxhn_f673av9a_do_upgrade "$1"
 		;;
 	*)
 		default_do_upgrade "$1"

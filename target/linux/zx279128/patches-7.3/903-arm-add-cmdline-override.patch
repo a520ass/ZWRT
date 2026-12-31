@@ -1,0 +1,55 @@
+Subject: [PATCH] arm: of: add CMDLINE_OVERRIDE to support chosen/bootargs-override
+
+Same idea as the patch of the same name in the 6.18 sanechips target, but
+rebased on the 7.3 tree: drivers/of/fdt.c now copies "bootargs" with
+strscpy() instead of strlcat(), so the hunk is written against that
+context (the 6.18 patch needed 920-device_tree_cmdline.patch first; 7.3
+has the equivalent code upstream already).
+
+On ZTE boards the vendor U-Boot restores its environment from
+configfile=zxic_pubconfig.bcb on every boot, so its bootargs cannot be
+edited from the shell. CONFIG_CMDLINE_OVERRIDE lets a board carry
+chosen/bootargs-override and have it replace the cmdline outright, while
+every other board using the same kernel keeps whatever the bootloader
+passed. Preferred over CONFIG_CMDLINE_FORCE because it is per device
+tree, not per kernel.
+
+---
+--- a/arch/arm/Kconfig
++++ b/arch/arm/Kconfig
+@@ -1507,6 +1507,14 @@
+ 
+ endchoice
+ 
++config CMDLINE_OVERRIDE
++	bool "Use alternative cmdline from device tree"
++	help
++	  Some bootloaders may have uneditable bootargs. While CMDLINE_FORCE can
++	  be used, this is not a good option for kernels that are shared across
++	  devices. This setting enables using "chosen/bootargs-override" as the
++	  cmdline if it exists in the device tree.
++
+ config CMDLINE
+ 	string "Default kernel command string"
+ 	default ""
+--- a/drivers/of/fdt.c
++++ b/drivers/of/fdt.c
+@@ -1125,6 +1125,18 @@
+ 	if (p != NULL && l > 0)
+ 		strscpy(cmdline, p, min(l, COMMAND_LINE_SIZE));
+ 
++#ifdef CONFIG_CMDLINE_OVERRIDE
++	/*
++	 * Some bootloaders set bootargs that cannot be changed (e.g. ZTE
++	 * U-Boot restores its environment from a config partition on every
++	 * boot). Let the device tree override them per board, without
++	 * forcing a cmdline on every other device this kernel supports.
++	 */
++	p = of_get_flat_dt_prop(node, "bootargs-override", &l);
++	if (p != NULL && l > 0)
++		strscpy(cmdline, p, min(l, COMMAND_LINE_SIZE));
++#endif
++
+ handle_cmdline:
+ 	/*
+ 	 * CONFIG_CMDLINE is meant to be a default in case nothing else
